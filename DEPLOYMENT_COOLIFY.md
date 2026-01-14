@@ -21,7 +21,9 @@ Coolify supports `docker-compose.yml` natively. This is the recommended way to d
 
 2.  **Configuration**
     *   Coolify will automatically detect the `docker-compose.yml` file in the root of your repository.
-    *   It will parse the services: `api`, `celery-worker`, `celery-beat`, `flower`. **Note**: Postgres and Redis are NOT included and must be provisioned separately.
+    *   It will parse the services: `api`.
+    *   **Note**: The `api` service now includes Celery Worker, Beat, and Flower managed by **Supervisor**.
+    *   Postgres and Redis are NOT included and must be provisioned separately.
 
 3.  **Environment Variables**
     *   In the "Environment Variables" tab of your service in Coolify, you need to add all the variables from your `.env.production` file.
@@ -36,7 +38,7 @@ Coolify supports `docker-compose.yml` natively. This is the recommended way to d
 
 5.  **Build & Deploy**
     *   Click "Deploy".
-    *   Coolify will build the images using the `Dockerfile` and `Dockerfile.celery` as specified in your `docker-compose.yml`.
+    *   Coolify will build the image using the `Dockerfile`.
 
 ## Post-Deployment
 

@@ -22,6 +22,7 @@ dependencies = [
     "redis>=5.0.1",
     "celery[redis]>=5.3.4",
     "flower>=2.0.1",
+    "supervisor>=4.2.5",
     "polars>=0.20.3",
     "pandas>=2.1.4",
     "langgraph>=0.0.20",

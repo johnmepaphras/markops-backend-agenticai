@@ -21,12 +21,15 @@ RUN uv sync --frozen --no-dev
 # Copy application code
 COPY . .
 
-# Expose port 3050
-EXPOSE 3050
+# Copy supervisor configuration
+COPY supervisord.conf /etc/supervisord.conf
+
+# Expose ports (API + Flower)
+EXPOSE 3050 5555
 
 # Health check
 # HEALTHCHECK --interval=30s --timeout=10s --start-period=5s --retries=3 \
     # CMD python -c "import urllib.request; urllib.request.urlopen('http://localhost:3050/health')"
 
-# Run the application
-CMD ["uv", "run", "uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "3050"]
+# Run supervisord
+CMD ["uv", "run", "supervisord", "-c", "/etc/supervisord.conf"]

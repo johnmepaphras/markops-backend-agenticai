@@ -4,9 +4,11 @@ services:
       context: .
       dockerfile: Dockerfile
     container_name: markops-api
-    command: uvicorn app.main:app --host 0.0.0.0 --port 3050 --reload
+    # Supervisor runs everything defined in supervisord.conf
+    command: supervisord -c /etc/supervisord.conf
     ports:
       - "3050:3050"
+      - "5555:5555"
     volumes:
       - .:/app
     env_file:
@@ -16,38 +18,3 @@ services:
       interval: 30s
       timeout: 10s
       retries: 3
-
-  celery-worker:
-    build:
-      context: .
-      dockerfile: Dockerfile.celery
-    container_name: markops-celery-worker
-    command: celery -A app.tasks.celery_app worker --loglevel=info
-    volumes:
-      - .:/app
-    env_file:
-      - .env
-
-  celery-beat:
-    build:
-      context: .
-      dockerfile: Dockerfile.celery
-    container_name: markops-celery-beat
-    command: celery -A app.tasks.celery_app beat --loglevel=info
-    volumes:
-      - .:/app
-    env_file:
-      - .env
-
-  flower:
-    build:
-      context: .
-      dockerfile: Dockerfile.celery
-    container_name: markops-flower
-    command: celery -A app.tasks.celery_app flower --port=5555
-    ports:
-      - "5555:5555"
-    env_file:
-      - .env
-    depends_on:
-      - celery-worker
