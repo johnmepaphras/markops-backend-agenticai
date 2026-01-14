@@ -28,4 +28,4 @@ COPY supervisord.conf /etc/supervisord.conf
 EXPOSE 3050 5555
 
 # Run supervisord
-CMD ["uv", "run", "supervisord", "-c", "/etc/supervisord.conf"]
+CMD ["supervisord", "-c", "/etc/supervisord.conf"]
