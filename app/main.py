@@ -40,6 +40,20 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
         environment=settings.environment,
     )
     
+    # Debug Redis Config
+    # Redact sensitive info
+    redis_url_safe = str(settings.redis_url)
+    if "@" in redis_url_safe:
+        # Simple redaction
+        parts = redis_url_safe.split("@")
+        redis_url_safe = f"redis://***@{parts[-1]}"
+    
+    logger.info(
+        "redis_configuration",
+        redis_url_configured=redis_url_safe,
+        celery_broker=settings.celery_broker_url,
+    )
+    
     # TODO: Initialize database connection pool
     # TODO: Initialize Redis connection
     # TODO: Warm up caches
