@@ -12,6 +12,7 @@ from app.database import Base
 
 if TYPE_CHECKING:
     from app.analytics.models import Report, Dashboard
+    from app.auth.schemas import ClientResponse
 
 
 # Association tables for many-to-many relationships
@@ -34,6 +35,32 @@ role_permissions = Table(
 )
 
 
+class Client(Base):
+    """Client organization model."""
+
+    __tablename__ = "clients"
+
+    id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), primary_key=True, default=uuid.uuid4
+    )
+    name: Mapped[str] = mapped_column(String(255), nullable=False)
+    slug: Mapped[str] = mapped_column(String(50), unique=True, index=True, nullable=False)
+    is_active: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=datetime.utcnow, nullable=False
+    )
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=datetime.utcnow, onupdate=datetime.utcnow, nullable=False
+    )
+
+    # Relationships
+    users: Mapped[list["User"]] = relationship("User", back_populates="client")
+
+    def __repr__(self) -> str:
+        return f"<Client {self.name}>"
+
+
+
 class User(Base):
     """User model for authentication."""
 
@@ -53,6 +80,12 @@ class User(Base):
     updated_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), default=datetime.utcnow, onupdate=datetime.utcnow, nullable=False
     )
+    client_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("clients.id", ondelete="SET NULL"), nullable=True
+    )
+
+    # Relationships
+    client: Mapped["Client"] = relationship("Client", back_populates="users")
 
     # Relationships
     roles: Mapped[list["Role"]] = relationship(

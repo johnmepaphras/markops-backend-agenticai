@@ -14,8 +14,10 @@ from app.auth.jwt import (
     get_password_hash,
     verify_password,
 )
-from app.auth.models import Permission, Role, User
+from app.auth.models import Client, Permission, Role, User
 from app.auth.schemas import (
+    ClientCreate,
+    ClientUpdate,
     LoginRequest,
     PermissionCreate,
     RoleCreate,
@@ -33,13 +35,16 @@ class AuthService:
     """Service for authentication operations."""
 
     @staticmethod
-    async def register_user(db: AsyncSession, user_data: UserCreate) -> User:
+    async def register_user(
+        db: AsyncSession, user_data: UserCreate, client_id: uuid.UUID | None = None
+    ) -> User:
         """
         Register a new user.
         
         Args:
             db: Database session
             user_data: User creation data
+            client_id: Optional client ID
             
         Returns:
             Created user
@@ -57,11 +62,21 @@ class AuthService:
                 detail="Email already registered",
             )
         
+        # Verify client if provided
+        if client_id:
+            result = await db.execute(select(Client).where(Client.id == client_id))
+            if not result.scalar_one_or_none():
+                 raise HTTPException(
+                    status_code=status.HTTP_404_NOT_FOUND,
+                    detail="Client not found",
+                )
+
         # Create new user
         user = User(
             email=user_data.email,
             full_name=user_data.full_name,
             hashed_password=get_password_hash(user_data.password),
+            client_id=client_id,
         )
         
         db.add(user)
@@ -373,3 +388,78 @@ class PermissionService:
         """Get all permissions."""
         result = await db.execute(select(Permission))
         return list(result.scalars().all())
+
+
+class ClientService:
+    """Service for client operations."""
+
+    @staticmethod
+    async def create_client(db: AsyncSession, client_data: ClientCreate) -> Client:
+        """Create a new client."""
+        # Check if slug exists
+        result = await db.execute(select(Client).where(Client.slug == client_data.slug))
+        if result.scalar_one_or_none():
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="Client slug already exists",
+            )
+
+        client = Client(
+            name=client_data.name,
+            slug=client_data.slug,
+            is_active=client_data.is_active,
+        )
+
+        db.add(client)
+        await db.commit()
+        await db.refresh(client)
+        return client
+
+    @staticmethod
+    async def get_clients(db: AsyncSession, skip: int = 0, limit: int = 100) -> list[Client]:
+        """Get all clients."""
+        result = await db.execute(select(Client).offset(skip).limit(limit))
+        return list(result.scalars().all())
+
+    @staticmethod
+    async def get_client_by_id(db: AsyncSession, client_id: uuid.UUID) -> Client | None:
+        """Get client by ID."""
+        result = await db.execute(select(Client).where(Client.id == client_id))
+        return result.scalar_one_or_none()
+
+    @staticmethod
+    async def update_client(
+        db: AsyncSession, client_id: uuid.UUID, client_data: ClientUpdate
+    ) -> Client:
+        """Update a client."""
+        result = await db.execute(select(Client).where(Client.id == client_id))
+        client = result.scalar_one_or_none()
+        
+        if not client:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail="Client not found",
+            )
+
+        update_data = client_data.model_dump(exclude_unset=True)
+        for field, value in update_data.items():
+            setattr(client, field, value)
+
+        await db.commit()
+        await db.refresh(client)
+        return client
+
+    @staticmethod
+    async def delete_client(db: AsyncSession, client_id: uuid.UUID) -> None:
+        """Delete a client."""
+        result = await db.execute(select(Client).where(Client.id == client_id))
+        client = result.scalar_one_or_none()
+        
+        if not client:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail="Client not found",
+            )
+
+        await db.delete(client)
+        await db.commit()

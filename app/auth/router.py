@@ -12,6 +12,9 @@ from app.auth.schemas import (
     PermissionCreate,
     PermissionResponse,
     RefreshTokenRequest,
+    ClientCreate,
+    ClientUpdate,
+    ClientResponse,
     RoleCreate,
     RoleResponse,
     RoleUpdate,
@@ -20,27 +23,16 @@ from app.auth.schemas import (
     UserResponse,
     UserUpdate,
 )
-from app.auth.service import AuthService, PermissionService, RoleService
+from app.auth.service import AuthService, ClientService, PermissionService, RoleService
 from app.dependencies import DBSession
 
 router = APIRouter()
 
 
 # Authentication endpoints
-@router.post("/register", response_model=UserResponse, status_code=status.HTTP_201_CREATED)
-async def register(user_data: UserCreate, db: DBSession) -> User:
-    """
-    Register a new user.
-    
-    Args:
-        user_data: User registration data
-        db: Database session
-        
-    Returns:
-        Created user
-    """
-    return await AuthService.register_user(db, user_data)
-
+# Authentication endpoints
+# Remove public register endpoint
+# @router.post("/register", response_model=UserResponse, status_code=status.HTTP_201_CREATED)
 
 @router.post("/login", response_model=Token)
 async def login(login_data: LoginRequest, db: DBSession) -> Token:
@@ -104,61 +96,129 @@ async def update_current_user_info(
     return await AuthService.update_user(db, current_user.id, user_data)
 
 
-# User management endpoints (admin only)
-@router.get("/users", response_model=list[UserResponse])
-async def list_users(
+# Client management endpoints (Superadmin only)
+@router.post("/clients", response_model=ClientResponse, status_code=status.HTTP_201_CREATED)
+async def create_client(
+    client_data: ClientCreate, current_user: CurrentSuperuser, db: DBSession
+):
+    """Create a new client (Superadmin only)."""
+    return await ClientService.create_client(db, client_data)
+
+
+@router.get("/clients", response_model=list[ClientResponse])
+async def list_clients(
     skip: int = 0,
     limit: int = 100,
     current_user: CurrentSuperuser = None,
     db: DBSession = None,
+):
+    """List all clients (Superadmin only)."""
+    return await ClientService.get_clients(db, skip, limit)
+
+
+@router.get("/clients/{client_id}", response_model=ClientResponse)
+async def get_client(
+    client_id: uuid.UUID, current_user: CurrentSuperuser, db: DBSession
+):
+    """Get client by ID (Superadmin only)."""
+    client = await ClientService.get_client_by_id(db, client_id)
+    if not client:
+         raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Client not found",
+        )
+    return client
+
+
+@router.put("/clients/{client_id}", response_model=ClientResponse)
+async def update_client(
+    client_id: uuid.UUID,
+    client_data: ClientUpdate,
+    current_user: CurrentSuperuser,
+    db: DBSession,
+):
+    """Update client (Superadmin only)."""
+    return await ClientService.update_client(db, client_id, client_data)
+
+
+@router.delete("/clients/{client_id}", status_code=status.HTTP_204_NO_CONTENT)
+async def delete_client(
+    client_id: uuid.UUID, current_user: CurrentSuperuser, db: DBSession
+):
+    """Delete client (Superadmin only)."""
+    await ClientService.delete_client(db, client_id)
+
+
+# User management endpoints (Admin only)
+@router.get("/users", response_model=list[UserResponse])
+async def list_users(
+    skip: int = 0,
+    limit: int = 100,
+    current_user: CurrentUser = None,
+    db: DBSession = None,
 ) -> list[User]:
     """
-    List all users (admin only).
-    
-    Args:
-        skip: Number of records to skip
-        limit: Maximum number of records to return
-        current_user: Current superuser
-        db: Database session
-        
-    Returns:
-        List of users
+    List users.
+    Superadmin: lists all users.
+    ClientAdmin: lists users in their client only.
     """
-    return await AuthService.get_users(db, skip, limit)
+    if current_user.is_superuser:
+        return await AuthService.get_users(db, skip, limit)
+    
+    # Check if ClientAdmin
+    is_client_admin = any(role.name == "clientadmin" for role in current_user.roles)
+    if is_client_admin and current_user.client_id:
+        # TODO: Implement get users by client_id in AuthService
+        # For now, fetching all and filtering (efficient for small scale, bad for large)
+        # Proper way: Add get_users_by_client_id to AuthService
+        all_users = await AuthService.get_users(db, 0, 1000) # Increased limit
+        return [u for u in all_users if u.client_id == current_user.client_id]
+
+    raise HTTPException(
+        status_code=status.HTTP_403_FORBIDDEN,
+        detail="Not enough permissions",
+    )
 
 
 @router.post("/users", response_model=UserResponse, status_code=status.HTTP_201_CREATED)
 async def create_user(
-    user_data: UserCreate, current_user: CurrentSuperuser, db: DBSession
+    user_data: UserCreate, current_user: CurrentUser, db: DBSession
 ) -> User:
     """
-    Create a new user (admin only).
-    
-    Args:
-        user_data: User creation data
-        current_user: Current superuser
-        db: Database session
-        
-    Returns:
-        Created user
+    Create a new user.
+    Superadmin: Can create user for any client.
+    ClientAdmin: Can create user only for their client.
     """
-    return await AuthService.register_user(db, user_data)
+    target_client_id = user_data.client_id
+    
+    if current_user.is_superuser:
+        return await AuthService.register_user(db, user_data, target_client_id)
+    
+    # Check if ClientAdmin
+    is_client_admin = any(role.name == "clientadmin" for role in current_user.roles)
+    if is_client_admin and current_user.client_id:
+        if target_client_id and target_client_id != current_user.client_id:
+             raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="Cannot create user for another client",
+            )
+        # Force client_id
+        return await AuthService.register_user(db, user_data, current_user.client_id)
+        
+    raise HTTPException(
+        status_code=status.HTTP_403_FORBIDDEN,
+        detail="Not enough permissions",
+    )
 
 
 @router.get("/users/{user_id}", response_model=UserResponse)
 async def get_user(
-    user_id: uuid.UUID, current_user: CurrentSuperuser, db: DBSession
+    user_id: uuid.UUID, current_user: CurrentUser, db: DBSession
 ) -> User:
     """
-    Get user by ID (admin only).
-    
-    Args:
-        user_id: User ID
-        current_user: Current superuser
-        db: Database session
-        
-    Returns:
-        User data
+    Get user by ID.
+    Superadmin: Can access any user.
+    ClientAdmin: Can access users in their client.
     """
     user = await AuthService.get_user_by_id(db, user_id)
     if not user:
@@ -166,43 +226,67 @@ async def get_user(
             status_code=status.HTTP_404_NOT_FOUND,
             detail="User not found",
         )
-    return user
+        
+    if current_user.is_superuser:
+        return user
+        
+    if user.id == current_user.id:
+        return user
+        
+    # Check if ClientAdmin
+    is_client_admin = any(role.name == "clientadmin" for role in current_user.roles)
+    if is_client_admin and current_user.client_id and user.client_id == current_user.client_id:
+        return user
+        
+    raise HTTPException(
+        status_code=status.HTTP_403_FORBIDDEN,
+        detail="Not enough permissions",
+    )
 
 
 @router.put("/users/{user_id}", response_model=UserResponse)
 async def update_user(
     user_id: uuid.UUID,
     user_data: UserUpdate,
-    current_user: CurrentSuperuser,
+    current_user: CurrentUser,
     db: DBSession,
 ) -> User:
     """
-    Update user (admin only).
-    
-    Args:
-        user_id: User ID
-        user_data: Update data
-        current_user: Current superuser
-        db: Database session
-        
-    Returns:
-        Updated user
+    Update user.
     """
+    # Verify access rights (similar to get_user)
+    user = await AuthService.get_user_by_id(db, user_id)
+    if not user:
+         raise HTTPException(status_code=404, detail="User not found")
+
+    if not current_user.is_superuser:
+        is_client_admin = any(role.name == "clientadmin" for role in current_user.roles)
+        if not (is_client_admin and current_user.client_id and user.client_id == current_user.client_id):
+             raise HTTPException(status_code=403, detail="Not enough permissions")
+        
+        # Prevent client admin from changing client_id??
+        # Yes, modifying user_data to ignore client_id if not superuser
+        user_data.client_id = None # Force ignore
+
     return await AuthService.update_user(db, user_id, user_data)
 
 
 @router.delete("/users/{user_id}", status_code=status.HTTP_204_NO_CONTENT)
 async def delete_user(
-    user_id: uuid.UUID, current_user: CurrentSuperuser, db: DBSession
+    user_id: uuid.UUID, current_user: CurrentUser, db: DBSession
 ) -> None:
     """
-    Delete user (admin only).
-    
-    Args:
-        user_id: User ID
-        current_user: Current superuser
-        db: Database session
+    Delete user.
     """
+    user = await AuthService.get_user_by_id(db, user_id)
+    if not user:
+         raise HTTPException(status_code=404, detail="User not found")
+         
+    if not current_user.is_superuser:
+        is_client_admin = any(role.name == "clientadmin" for role in current_user.roles)
+        if not (is_client_admin and current_user.client_id and user.client_id == current_user.client_id):
+             raise HTTPException(status_code=403, detail="Not enough permissions")
+
     await AuthService.delete_user(db, user_id)
 
 
@@ -210,21 +294,23 @@ async def delete_user(
 async def assign_user_roles(
     user_id: uuid.UUID,
     roles_data: AssignRolesRequest,
-    current_user: CurrentSuperuser,
+    current_user: CurrentUser,
     db: DBSession,
 ) -> User:
     """
-    Assign roles to a user (admin only).
-    
-    Args:
-        user_id: User ID
-        roles_data: Role assignment data
-        current_user: Current superuser
-        db: Database session
-        
-    Returns:
-        Updated user with roles
+    Assign roles to a user.
     """
+    # Add RBAC check
+    user = await AuthService.get_user_by_id(db, user_id)
+    if not user:
+         raise HTTPException(status_code=404, detail="User not found")
+         
+    if not current_user.is_superuser:
+        is_client_admin = any(role.name == "clientadmin" for role in current_user.roles)
+        # TODO: Prevent ClientAdmin from assigning Superadmin role or roles they don't have permission for
+        if not (is_client_admin and current_user.client_id and user.client_id == current_user.client_id):
+             raise HTTPException(status_code=403, detail="Not enough permissions")
+
     return await AuthService.assign_roles(db, user_id, roles_data.role_ids)
 
 

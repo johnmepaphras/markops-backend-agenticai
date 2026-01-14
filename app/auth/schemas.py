@@ -6,6 +6,39 @@ from datetime import datetime
 from pydantic import BaseModel, EmailStr, Field, ConfigDict
 
 
+# Client schemas
+class ClientBase(BaseModel):
+    """Base client schema."""
+
+    name: str = Field(..., min_length=1, max_length=255)
+    slug: str = Field(..., min_length=1, max_length=50)
+    is_active: bool = True
+
+
+class ClientCreate(ClientBase):
+    """Schema for creating a new client."""
+
+    pass
+
+
+class ClientUpdate(BaseModel):
+    """Schema for updating a client."""
+
+    name: str | None = Field(None, min_length=1, max_length=255)
+    slug: str | None = Field(None, min_length=1, max_length=50)
+    is_active: bool | None = None
+
+
+class ClientResponse(ClientBase):
+    """Schema for client response."""
+
+    model_config = ConfigDict(from_attributes=True)
+
+    id: uuid.UUID
+    created_at: datetime
+    updated_at: datetime
+
+
 # User schemas
 class UserBase(BaseModel):
     """Base user schema."""
@@ -18,6 +51,7 @@ class UserCreate(UserBase):
     """Schema for creating a new user."""
 
     password: str = Field(..., min_length=8, max_length=100)
+    client_id: uuid.UUID | None = None
 
 
 class UserUpdate(BaseModel):
@@ -27,6 +61,7 @@ class UserUpdate(BaseModel):
     full_name: str | None = Field(None, min_length=1, max_length=255)
     password: str | None = Field(None, min_length=8, max_length=100)
     is_active: bool | None = None
+    client_id: uuid.UUID | None = None
 
 
 class UserResponse(UserBase):
@@ -39,6 +74,8 @@ class UserResponse(UserBase):
     is_superuser: bool
     created_at: datetime
     updated_at: datetime
+    client_id: uuid.UUID | None = None
+    client: ClientResponse | None = None
     roles: list["RoleResponse"] = []
 
 
