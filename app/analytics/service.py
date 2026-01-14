@@ -1,0 +1,454 @@
+"""Service for analytics data aggregation and processing."""
+
+from datetime import date, timedelta
+from typing import Any
+
+import polars as pl
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from app.analytics.processors.metrics import MetricsCalculator
+from app.analytics.schemas import (
+    CampaignPerformance,
+    DashboardMetrics,
+    PlatformPerformance,
+    TrendData,
+    TrendPoint,
+    UnifiedMetric,
+)
+from app.integrations.facebook_ads.client import FacebookAdsClient
+from app.integrations.google_ads.client import GoogleAdsClient
+from app.integrations.semrush.client import SEMrushClient
+from app.logging_config import get_logger
+
+logger = get_logger(__name__)
+
+
+class AnalyticsService:
+    """Service for coordinating analytics data fetching and processing."""
+
+    def __init__(
+        self,
+        session: AsyncSession,
+        facebook_client: FacebookAdsClient | None = None,
+        google_ads_client: GoogleAdsClient | None = None,
+        semrush_client: SEMrushClient | None = None,
+    ):
+        self.session = session
+        self.facebook_client = facebook_client or FacebookAdsClient()
+        self.google_ads_client = google_ads_client or GoogleAdsClient()
+        self.semrush_client = semrush_client or SEMrushClient()
+        self.calculator = MetricsCalculator()
+
+    async def get_dashboard_metrics(
+        self, start_date: date, end_date: date
+    ) -> DashboardMetrics:
+        """
+        Get aggregated metrics for the dashboard.
+        
+        Args:
+            start_date: Start date for metrics
+            end_date: End date for metrics
+            
+        Returns:
+            DashboardMetrics object
+        """
+        # Fetch data from all sources (mocked for now as we don't have live API keys)
+        # In a real scenario, we would call:
+        # fb_data = await self.facebook_client.get_insights(...)
+        # google_data = await self.google_ads_client.get_performance(...)
+        
+        # For now, we'll fetch from our local database where sync tasks have stored data
+        # But since we haven't implemented the sync storage yet, let's use a placeholder 
+        # that would normally query the MarketingMetric model
+        
+        # TODO: Replace with actual database query once sync is fully connected
+        raw_metrics = await self._fetch_metrics_from_db(start_date, end_date)
+        
+        if not raw_metrics:
+            return DashboardMetrics(
+                total_spend=0.0,
+                total_revenue=0.0,
+                total_conversions=0.0,
+                total_clicks=0,
+                total_impressions=0,
+                ctr=0.0,
+                cpc=0.0,
+                cpm=0.0,
+                conversion_rate=0.0,
+                cpa=0.0,
+                roas=0.0,
+                aov=0.0,
+                cac=0.0,
+            )
+
+        # Convert to Polars DataFrame for processing
+        df = pl.DataFrame([m.model_dump() for m in raw_metrics])
+        
+        # Aggregate totals
+        totals = df.select([
+            pl.col("cost").sum().alias("spend"),
+            pl.col("revenue").sum(),
+            pl.col("conversions").sum(),
+            pl.col("clicks").sum(),
+            pl.col("impressions").sum(),
+        ]).to_dicts()[0]
+        
+        # Calculate derived metrics
+        ctr = self.calculator.calculate_ctr(totals["impressions"], totals["clicks"])
+        cpc = self.calculator.calculate_cpc(totals["spend"], totals["clicks"])
+        cpm = self.calculator.calculate_cpm(totals["spend"], totals["impressions"])
+        conversion_rate = self.calculator.calculate_conversion_rate(totals["conversions"], totals["clicks"])
+        
+        roas = self.calculator.calculate_roas(totals["revenue"], totals["spend"])
+        cac = self.calculator.calculate_cac(totals["spend"], totals["conversions"])
+        cpa = cac  # In this context we treat them as same
+        aov = self.calculator.calculate_aov(totals["revenue"], totals["conversions"])
+        
+        # Calculate comparison with previous period
+        # Previous period is the same duration immediately preceding the current period
+        duration = end_date - start_date
+        previous_end = start_date - timedelta(days=1)
+        previous_start = previous_end - duration
+        
+        # Filter data for previous period from the wider fetched range
+        # Note: We need to ensure we fetched enough data.
+        # Ideally, we should have fetched [previous_start, end_date] initially.
+        # Let's refactor to fetch the needed range now.
+        
+        # We need to re-fetch to ensure we have the previous period data
+        # Optimize: In a real app we'd fetch once with the wider range
+        raw_metrics_prev = await self._fetch_metrics_from_db(previous_start, previous_end)
+        
+        comparison = None
+        if raw_metrics_prev:
+             df_prev = pl.DataFrame([m.model_dump() for m in raw_metrics_prev])
+             
+             # Calculate previous aggregation
+             prev_totals = df_prev.select([
+                pl.col("cost").sum().alias("spend"),
+                pl.col("revenue").sum(),
+                pl.col("conversions").sum(),
+                pl.col("clicks").sum(),
+                pl.col("impressions").sum(),
+             ]).to_dicts()[0]
+             
+             comparison = {}
+             # Compare correct fields
+             metrics_map = {
+                 "spend": "spend",
+                 "revenue": "revenue",
+                 "conversions": "conversions",
+                 "clicks": "clicks",
+                 "impressions": "impressions"
+             }
+             
+             for metric_name, key in metrics_map.items():
+                 curr_val = totals[key]
+                 prev_val = prev_totals[key]
+                 
+                 change = curr_val - prev_val
+                 pct = (change / prev_val * 100) if prev_val != 0 else 0.0
+                 
+                 comparison[metric_name] = {
+                     "value": prev_val,
+                     "change": change,
+                     "percentage": pct
+                 }
+
+        return DashboardMetrics(
+            total_spend=totals["spend"],
+            total_revenue=totals["revenue"],
+            total_conversions=totals["conversions"],
+            total_clicks=totals["clicks"],
+            total_impressions=totals["impressions"],
+            ctr=ctr,
+            cpc=cpc,
+            cpm=cpm,
+            conversion_rate=conversion_rate,
+            cpa=cpa,
+            roas=roas,
+            aov=aov,
+            cac=cac,
+            previous_period_comparison=comparison
+        )
+
+    async def get_trend_data(
+        self, start_date: date, end_date: date, interval: str = "day"
+    ) -> TrendData:
+        """
+        Get time-series trend data.
+        
+        Args:
+            start_date: Start date
+            end_date: End date
+            interval: Aggregation interval (day, week, month)
+            
+        Returns:
+            TrendData object
+        """
+        raw_metrics = await self._fetch_metrics_from_db(start_date, end_date)
+        
+        if not raw_metrics:
+            return TrendData(interval=interval, data=[])
+            
+        df = pl.DataFrame([m.model_dump() for m in raw_metrics])
+        
+        # Aggregate by period
+        if interval == "week":
+            df = df.with_columns(pl.col("date").dt.truncate("1w").alias("period"))
+            upsample_interval = "1w"
+        elif interval == "month":
+            df = df.with_columns(pl.col("date").dt.truncate("1mo").alias("period"))
+            upsample_interval = "1mo"
+        else:
+            df = df.with_columns(pl.col("date").alias("period"))
+            upsample_interval = "1d"
+            
+        aggregated = df.group_by("period").agg([
+            pl.col("cost").sum().alias("spend"),
+            pl.col("revenue").sum(),
+            pl.col("conversions").sum(),
+            pl.col("clicks").sum(),
+            pl.col("impressions").sum(),
+        ]).sort("period")
+        
+        # Fill gaps with zero values using upsampling
+        # We need to cast 'period' to datetime/date properly for upsample if needed, 
+        # but Polars upsample works on sorted dataframes with a temporal column.
+        aggregated = (
+            aggregated.upsample(time_column="period", every=upsample_interval)
+            .with_columns([
+                pl.col("spend").fill_null(0.0),
+                pl.col("revenue").fill_null(0.0),
+                pl.col("conversions").fill_null(0.0),
+                pl.col("clicks").fill_null(0),
+                pl.col("impressions").fill_null(0),
+            ])
+        )
+        
+        points = []
+        for row in aggregated.to_dicts():
+            roas = self.calculator.calculate_roas(row["revenue"], row["spend"])
+            points.append(TrendPoint(
+                date=row["period"],
+                spend=row["spend"],
+                revenue=row["revenue"],
+                conversions=row["conversions"],
+                clicks=row["clicks"],
+                impressions=row["impressions"],
+                roas=roas
+            ))
+            
+        return TrendData(interval=interval, data=points)
+
+        return results
+
+    async def get_platform_performance(
+        self, start_date: date, end_date: date
+    ) -> list[PlatformPerformance]:
+        """
+        Get aggregated performance metrics by platform.
+        
+        Args:
+            start_date: Start date
+            end_date: End date
+            
+        Returns:
+            List of PlatformPerformance objects
+        """
+        raw_metrics = await self._fetch_metrics_from_db(start_date, end_date)
+        
+        if not raw_metrics:
+            return []
+            
+        df = pl.DataFrame([m.model_dump() for m in raw_metrics])
+        
+        # Group by platform (source)
+        platforms = df.group_by("source").agg([
+            pl.col("cost").sum().alias("spend"),
+            pl.col("revenue").sum(),
+            pl.col("conversions").sum(),
+            pl.col("clicks").sum(),
+            pl.col("impressions").sum(),
+        ])
+        
+        results = []
+        for row in platforms.to_dicts():
+            ctr = self.calculator.calculate_ctr(row["impressions"], row["clicks"])
+            cpc = self.calculator.calculate_cpc(row["spend"], row["clicks"])
+            roas = self.calculator.calculate_roas(row["revenue"], row["spend"])
+            cpa = self.calculator.calculate_cac(row["spend"], row["conversions"])
+            
+            results.append(PlatformPerformance(
+                platform=row["source"],
+                spend=row["spend"],
+                revenue=row["revenue"],
+                conversions=row["conversions"],
+                clicks=row["clicks"],
+                impressions=row["impressions"],
+                roas=roas,
+                cpa=cpa,
+                ctr=ctr,
+                cpc=cpc
+            ))
+            
+        return results
+
+    async def get_campaign_performance(
+        self, 
+        start_date: date, 
+        end_date: date,
+        sort_by: str = "spend",
+        order: str = "desc",
+        limit: int | None = None,
+        campaign_ids: list[str] | None = None,
+        sources: list[str] | None = None
+    ) -> list[CampaignPerformance]:
+        """
+        Get performance metrics by campaign.
+        
+        Args:
+            start_date: Start date
+            end_date: End date
+            sort_by: Metric to sort by (spend, revenue, roas, etc.)
+            order: Sort order (asc/desc)
+            limit: Number of campaigns to return
+            campaign_ids: Filter by specific campaign IDs
+            sources: Filter by specific sources
+            
+        Returns:
+            List of CampaignPerformance objects
+        """
+        raw_metrics = await self._fetch_metrics_from_db(start_date, end_date)
+        
+        if not raw_metrics:
+            return []
+            
+        df = pl.DataFrame([m.model_dump() for m in raw_metrics])
+        
+        # Apply filters
+        if campaign_ids:
+            df = df.filter(pl.col("campaign_id").is_in(campaign_ids))
+            
+        if sources:
+            df = df.filter(pl.col("source").is_in(sources))
+        
+        if df.is_empty():
+            return []
+        
+        # Group by campaign
+        campaigns = df.group_by(["campaign_id", "campaign_name", "source"]).agg([
+            pl.col("cost").sum(),  # Keep as 'cost' for calculator
+            pl.col("revenue").sum(),
+            pl.col("conversions").sum(),
+            pl.col("clicks").sum(),
+            pl.col("impressions").sum(),
+        ])
+        
+        # Calculate derived metrics for sorting
+        df_results = self.calculator.process_campaign_metrics(campaigns.to_dicts())
+        
+        # Rename cost to spend for consistent output if needed, or mapped below
+        df_results = df_results.rename({"cost": "spend"})
+        
+        # Sort
+        descending = True if order.lower() == "desc" else False
+        if sort_by in df_results.columns:
+            df_results = df_results.sort(sort_by, descending=descending)
+            
+        # Limit
+        if limit:
+            df_results = df_results.head(limit)
+            
+        results = []
+        for row in df_results.to_dicts():
+            results.append(CampaignPerformance(
+                campaign_id=row["campaign_id"] or "unknown",
+                campaign_name=row["campaign_name"] or "Unknown Campaign",
+                source=row["source"],
+                status="active",  # TODO: Fetch actual status
+                spend=row["spend"],
+                revenue=row["revenue"],
+                roas=row["roas"],
+                conversions=row["conversions"],
+                cpa=row["cac"],  # cac is alias for cpa here
+                clicks=row["clicks"],
+                ctr=row["ctr"],
+                cpc=row["cpc"]
+            ))
+            
+        return results
+
+    async def _fetch_metrics_from_db(
+        self, start_date: date, end_date: date
+    ) -> list[UnifiedMetric]:
+        """
+        Fetch metrics from database and reshape into UnifiedMetric objects.
+        
+        The MarketingMetric table stores metrics in long format (one row per metric type).
+        We need to pivot this to wide format (one row per entity with columns for each metric).
+        """
+        from sqlalchemy import select
+        from app.analytics.models import MarketingMetric
+
+        # Query metrics within date range
+        query = select(MarketingMetric).where(
+            MarketingMetric.date >= start_date,
+            MarketingMetric.date <= end_date
+        )
+        result = await self.session.execute(query)
+        metrics = result.scalars().all()
+        
+        if not metrics:
+            return []
+            
+        # Group by unique entity (source + date + campaign/ad_group)
+        # We use a composite key for grouping
+        grouped_data: dict[str, dict[str, Any]] = {}
+        
+        for m in metrics:
+            # Create a unique key for grouping
+            # Dimensions usually contain campaign_id, ad_group_id etc.
+            campaign_id = m.dimensions.get("campaign_id")
+            ad_group_id = m.dimensions.get("ad_group_id")
+            
+            key = f"{m.source}_{m.date}_{campaign_id}_{ad_group_id}"
+            
+            if key not in grouped_data:
+                grouped_data[key] = {
+                    "source": m.source,
+                    "date": m.date,
+                    "campaign_id": campaign_id,
+                    "campaign_name": m.dimensions.get("campaign_name"),
+                    "ad_group_id": ad_group_id,
+                    "ad_group_name": m.dimensions.get("ad_group_name"),
+                    "metadata": m.dimensions,
+                    # Initialize metrics
+                    "impressions": 0,
+                    "clicks": 0,
+                    "spend": 0.0,
+                    "conversions": 0.0,
+                    "revenue": 0.0,
+                }
+            
+            # Map metric types to schema fields
+            if m.metric_type == "impressions":
+                grouped_data[key]["impressions"] += int(m.value)
+            elif m.metric_type == "clicks":
+                grouped_data[key]["clicks"] += int(m.value)
+            elif m.metric_type in ["cost", "spend"]:
+                grouped_data[key]["cost"] += float(m.value)
+            elif m.metric_type == "conversions":
+                grouped_data[key]["conversions"] += float(m.value)
+            elif m.metric_type == "revenue":
+                grouped_data[key]["revenue"] += float(m.value)
+                
+        # Convert to UnifiedMetric objects
+        unified_metrics = [UnifiedMetric(**data) for data in grouped_data.values()]
+        
+        # Apply cleaning
+        from app.analytics.cleaning import DataCleaner
+        cleaned_metrics = DataCleaner.clean_metrics(unified_metrics)
+        cleaned_metrics = DataCleaner.remove_duplicates(cleaned_metrics)
+        
+        return cleaned_metrics

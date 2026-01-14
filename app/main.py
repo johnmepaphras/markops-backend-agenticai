@@ -15,6 +15,7 @@ from app.middleware.rate_limit import RateLimitMiddleware
 # Import routers
 from app.auth.router import router as auth_router
 from app.ai.router import router as ai_router
+from app.analytics.router import router as analytics_router
 # from app.analytics.router import router as analytics_router
 # from app.dashboard.router import router as dashboard_router
 
@@ -122,8 +123,9 @@ async def root() -> dict[str, str]:
 
 # Register routers with API versioning
 app.include_router(auth_router, prefix="/api/v1/auth", tags=["Authentication"])
-app.include_router(ai_router, prefix="/api/v1/ai", tags=["AI"])
-# app.include_router(analytics_router, prefix="/api/v1/analytics", tags=["Analytics"])
+app.include_router(auth_router, prefix="/api/v1")
+app.include_router(analytics_router, prefix="/api/v1")
+app.include_router(ai_router, prefix="/api/v1")
 # app.include_router(dashboard_router, prefix="/api/v1/dashboard", tags=["Dashboard"])
 
 

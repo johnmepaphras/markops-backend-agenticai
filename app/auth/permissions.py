@@ -204,3 +204,34 @@ def has_role(role_name: str) -> Callable:
         return wrapper
     
     return decorator
+
+
+def require_role(role_name: str) -> Callable:
+    """
+    Dependency to require specific role for an endpoint.
+    
+    Args:
+        role_name: Role name (e.g., "admin", "analyst")
+        
+    Returns:
+        Dependency function
+    """
+    async def dependency(
+        current_user: Annotated[User, Depends(get_current_active_user)]
+    ) -> User:
+        # Superusers have all roles
+        if current_user.is_superuser:
+            return current_user
+        
+        # Check if user has required role
+        user_has_role = any(role.name == role_name for role in current_user.roles)
+        
+        if not user_has_role:
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail=f"Role required: {role_name}",
+            )
+        return current_user
+        
+    return dependency
+

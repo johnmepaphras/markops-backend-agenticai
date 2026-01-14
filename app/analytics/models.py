@@ -33,7 +33,7 @@ class MarketingMetric(Base):
     dimensions: Mapped[dict] = mapped_column(
         JSONB, nullable=False, default=dict
     )  # campaign_id, ad_id, etc.
-    date: Mapped[date] = mapped_column(Date, nullable=False, index=True)
+    date: Mapped[date] = mapped_column(Date, nullable=False, index=True, primary_key=True)
     created_at: Mapped[datetime] = mapped_column(
         default=datetime.utcnow, nullable=False
     )

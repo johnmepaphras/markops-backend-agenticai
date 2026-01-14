@@ -110,6 +110,22 @@ class MetricsCalculator:
         return (cost / impressions) * 1000
 
     @staticmethod
+    def calculate_aov(revenue: float, conversions: int | float) -> float:
+        """
+        Calculate Average Order Value.
+        
+        Args:
+            revenue: Total revenue
+            conversions: Number of conversions
+            
+        Returns:
+            AOV
+        """
+        if conversions == 0:
+            return 0.0
+        return revenue / conversions
+
+    @staticmethod
     def process_campaign_metrics(metrics_data: list[dict[str, Any]]) -> pl.DataFrame:
         """
         Process campaign metrics using Polars.

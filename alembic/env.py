@@ -15,8 +15,14 @@ from app.auth.models import User, Role, Permission
 from app.analytics.models import MarketingMetric, Report, Dashboard
 from app.ai.models import Conversation, Message
 
+from app.config import get_settings
+
 # this is the Alembic Config object
 config = context.config
+
+# Set the database URL from Pydantic settings
+settings = get_settings()
+config.set_main_option("sqlalchemy.url", str(settings.database_url))
 
 # Interpret the config file for Python logging.
 if config.config_file_name is not None:
