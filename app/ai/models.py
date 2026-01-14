@@ -53,7 +53,7 @@ class Message(Base):
         String(20), nullable=False
     )  # user, assistant, system
     content: Mapped[str] = mapped_column(Text, nullable=False)
-    metadata: Mapped[dict] = mapped_column(
+    message_metadata: Mapped[dict] = mapped_column(
         JSONB, nullable=False, default=dict
     )  # Additional context
     created_at: Mapped[datetime] = mapped_column(

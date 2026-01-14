@@ -31,7 +31,7 @@ class GoogleSheetsClient(BaseIntegration):
         try:
             creds = Credentials.from_service_account_file(
                 settings.google_sheets_credentials_file,
-                scopes=settings.google_sheets_scopes,
+                scopes=settings.google_sheets_scopes_list,
             )
             self.client = gspread.authorize(creds)
             logger.info("google_sheets_authentication_successful")

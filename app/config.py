@@ -3,7 +3,7 @@
 from functools import lru_cache
 from typing import Literal
 
-from pydantic import Field, PostgresDsn, RedisDsn
+from pydantic import Field, PostgresDsn, RedisDsn, field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -48,13 +48,32 @@ class Settings(BaseSettings):
     refresh_token_expire_days: int = Field(default=7, alias="REFRESH_TOKEN_EXPIRE_DAYS")
 
     # CORS
-    cors_origins: list[str] = Field(
-        default=["http://localhost:3000", "http://localhost:8000"],
+    cors_origins: str = Field(
+        default="http://localhost:3000,http://localhost:8000",
         alias="CORS_ORIGINS",
     )
     cors_credentials: bool = Field(default=True, alias="CORS_CREDENTIALS")
-    cors_methods: list[str] = Field(default=["*"], alias="CORS_METHODS")
-    cors_headers: list[str] = Field(default=["*"], alias="CORS_HEADERS")
+    cors_methods: str = Field(default="*", alias="CORS_METHODS")
+    cors_headers: str = Field(default="*", alias="CORS_HEADERS")
+
+    @property
+    def cors_origins_list(self) -> list[str]:
+        """Get CORS origins as a list."""
+        return [origin.strip() for origin in self.cors_origins.split(",") if origin.strip()]
+    
+    @property
+    def cors_methods_list(self) -> list[str]:
+        """Get CORS methods as a list."""
+        if self.cors_methods == "*":
+            return ["*"]
+        return [method.strip() for method in self.cors_methods.split(",") if method.strip()]
+    
+    @property
+    def cors_headers_list(self) -> list[str]:
+        """Get CORS headers as a list."""
+        if self.cors_headers == "*":
+            return ["*"]
+        return [header.strip() for header in self.cors_headers.split(",") if header.strip()]
 
     # Celery
     celery_broker_url: str = Field(
@@ -87,13 +106,15 @@ class Settings(BaseSettings):
         default="credentials/google-sheets-service-account.json",
         alias="GOOGLE_SHEETS_CREDENTIALS_FILE",
     )
-    google_sheets_scopes: list[str] = Field(
-        default=[
-            "https://www.googleapis.com/auth/spreadsheets",
-            "https://www.googleapis.com/auth/drive",
-        ],
+    google_sheets_scopes: str = Field(
+        default="https://www.googleapis.com/auth/spreadsheets,https://www.googleapis.com/auth/drive",
         alias="GOOGLE_SHEETS_SCOPES",
     )
+
+    @property
+    def google_sheets_scopes_list(self) -> list[str]:
+        """Get Google Sheets scopes as a list."""
+        return [scope.strip() for scope in self.google_sheets_scopes.split(",") if scope.strip()]
 
     # Looker Studio
     looker_studio_api_key: str = Field(default="", alias="LOOKER_STUDIO_API_KEY")
