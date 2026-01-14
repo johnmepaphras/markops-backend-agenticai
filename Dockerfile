@@ -1,5 +1,8 @@
 # Multi-stage build for production deployment
-FROM python:3.11-slim as builder
+FROM python:3.11-slim-bookworm as builder
+
+# Install uv provided by Astral
+COPY --from=ghcr.io/astral-sh/uv:latest /uv /bin/uv
 
 WORKDIR /app
 
@@ -9,12 +12,17 @@ RUN apt-get update && apt-get install -y \
     postgresql-client \
     && rm -rf /var/lib/apt/lists/*
 
-# Copy requirements and install dependencies
-COPY requirements.txt .
-RUN pip install --no-cache-dir --user -r requirements.txt
+# Copy dependency files
+COPY pyproject.toml uv.lock ./
+
+# Install dependencies using uv
+# --frozen ensures we respect the lockfile
+# --no-dev skips development dependencies
+ENV UV_COMPILE_BYTECODE=1
+RUN uv sync --frozen --no-dev
 
 # Production stage
-FROM python:3.11-slim
+FROM python:3.11-slim-bookworm
 
 WORKDIR /app
 
@@ -24,8 +32,11 @@ RUN apt-get update && apt-get install -y \
     curl \
     && rm -rf /var/lib/apt/lists/*
 
-# Copy Python dependencies from builder
-COPY --from=builder /root/.local /root/.local
+# Copy virtual environment from builder
+COPY --from=builder /app/.venv /app/.venv
+
+# Update PATH to use the virtual environment
+ENV PATH="/app/.venv/bin:$PATH"
 
 # Copy application code
 COPY . .
@@ -38,9 +49,6 @@ RUN useradd -m -u 1000 markops && \
 
 # Make sure scripts are executable
 RUN chmod +x scripts/*.sh || true
-
-# Update PATH
-ENV PATH=/root/.local/bin:$PATH
 
 USER markops
 
