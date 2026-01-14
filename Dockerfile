@@ -1,6 +1,8 @@
 # Use Python 3.11 slim image
 FROM python:3.11-slim
 
+RUN apt-get update && apt-get install -y --no-install-recommends supervisor && rm -rf /var/lib/apt/lists/*
+
 # Set working directory
 WORKDIR /app
 
@@ -28,4 +30,4 @@ COPY supervisord.conf /etc/supervisord.conf
 EXPOSE 3050 5555
 
 # Run supervisord
-CMD ["supervisord", "-c", "/etc/supervisord.conf"]
+CMD ["uv", "run", "supervisord", "-c", "/etc/supervisord.conf"]
