@@ -42,15 +42,15 @@ ENV PATH="/app/.venv/bin:$PATH"
 COPY . .
 
 # Create non-root user
-RUN useradd -m -u 1000 markops && \
-    chown -R markops:markops /app && \
-    mkdir -p /app/credentials && \
-    chown -R markops:markops /app/credentials
+# RUN useradd -m -u 1000 markops && \
+#     chown -R markops:markops /app && \
+#     mkdir -p /app/credentials && \
+#     chown -R markops:markops /app/credentials
 
 # Make sure scripts are executable
-RUN chmod +x scripts/*.sh || true
+# RUN chmod +x scripts/*.sh || true
 
-USER markops
+# USER markops
 
 # Expose port
 EXPOSE 3050
