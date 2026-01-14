@@ -21,6 +21,7 @@ dependencies = [
     "python-multipart>=0.0.6",
     "redis>=5.0.1",
     "celery[redis]>=5.3.4",
+    "flower>=2.0.1",
     "polars>=0.20.3",
     "pandas>=2.1.4",
     "langgraph>=0.0.20",

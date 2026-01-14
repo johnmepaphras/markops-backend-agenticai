@@ -3,7 +3,7 @@
 from functools import lru_cache
 from typing import Literal
 
-from pydantic import Field, PostgresDsn, RedisDsn, field_validator
+from pydantic import Field, PostgresDsn, RedisDsn, field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -76,12 +76,22 @@ class Settings(BaseSettings):
         return [header.strip() for header in self.cors_headers.split(",") if header.strip()]
 
     # Celery
-    celery_broker_url: str = Field(
-        default="redis://localhost:6379/1", alias="CELERY_BROKER_URL"
+    # Celery
+    celery_broker_url: str | None = Field(
+        default=None, alias="CELERY_BROKER_URL"
     )
-    celery_result_backend: str = Field(
-        default="redis://localhost:6379/2", alias="CELERY_RESULT_BACKEND"
+    celery_result_backend: str | None = Field(
+        default=None, alias="CELERY_RESULT_BACKEND"
     )
+
+    @model_validator(mode="after")
+    def set_celery_defaults(self) -> "Settings":
+        """Set Celery defaults based on Redis URL if not provided."""
+        if not self.celery_broker_url:
+            self.celery_broker_url = f"{str(self.redis_url)}/1"
+        if not self.celery_result_backend:
+            self.celery_result_backend = f"{str(self.redis_url)}/2"
+        return self
 
     # SEMrush
     semrush_api_key: str = Field(default="", alias="SEMRUSH_API_KEY")
