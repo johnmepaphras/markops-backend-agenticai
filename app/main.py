@@ -1,0 +1,139 @@
+"""Main FastAPI application."""
+
+from contextlib import asynccontextmanager
+from typing import AsyncGenerator
+
+from fastapi import FastAPI
+from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import JSONResponse
+from prometheus_client import make_asgi_app
+
+from app.config import get_settings
+from app.logging_config import configure_logging, get_logger
+from app.middleware.rate_limit import RateLimitMiddleware
+
+# Import routers
+from app.auth.router import router as auth_router
+from app.ai.router import router as ai_router
+# from app.analytics.router import router as analytics_router
+# from app.dashboard.router import router as dashboard_router
+
+settings = get_settings()
+configure_logging()
+logger = get_logger(__name__)
+
+
+@asynccontextmanager
+async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
+    """
+    Application lifespan manager for startup and shutdown events.
+    
+    Args:
+        app: FastAPI application instance
+    """
+    # Startup
+    logger.info(
+        "application_startup",
+        app_name=settings.app_name,
+        version=settings.app_version,
+        environment=settings.environment,
+    )
+    
+    # TODO: Initialize database connection pool
+    # TODO: Initialize Redis connection
+    # TODO: Warm up caches
+    
+    yield
+    
+    # Shutdown
+    logger.info("application_shutdown")
+    # TODO: Close database connections
+    # TODO: Close Redis connections
+
+
+# Create FastAPI application
+app = FastAPI(
+    title=settings.app_name,
+    version=settings.app_version,
+    description="Marketing Operations Platform with AI Intelligence",
+    docs_url="/docs",
+    redoc_url="/redoc",
+    openapi_url="/api/v1/openapi.json",
+    lifespan=lifespan,
+)
+
+# Add rate limiting middleware (production)
+if settings.environment == "production":
+    app.add_middleware(
+        RateLimitMiddleware,
+        calls=settings.rate_limit_per_minute,
+        period=60,
+    )
+
+# Add CORS middleware
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=settings.cors_origins,
+    allow_credentials=settings.cors_credentials,
+    allow_methods=settings.cors_methods,
+    allow_headers=settings.cors_headers,
+)
+
+# Mount Prometheus metrics endpoint
+if settings.enable_metrics:
+    metrics_app = make_asgi_app()
+    app.mount("/metrics", metrics_app)
+
+
+# Health check endpoint
+@app.get("/health", tags=["Health"])
+async def health_check() -> JSONResponse:
+    """
+    Health check endpoint for monitoring.
+    
+    Returns:
+        JSON response with health status
+    """
+    return JSONResponse(
+        content={
+            "status": "healthy",
+            "app": settings.app_name,
+            "version": settings.app_version,
+            "environment": settings.environment,
+        }
+    )
+
+
+# Root endpoint
+@app.get("/", tags=["Root"])
+async def root() -> dict[str, str]:
+    """
+    Root endpoint with API information.
+    
+    Returns:
+        API information
+    """
+    return {
+        "message": f"Welcome to {settings.app_name}",
+        "version": settings.app_version,
+        "docs": "/docs",
+    }
+
+
+# Register routers with API versioning
+app.include_router(auth_router, prefix="/api/v1/auth", tags=["Authentication"])
+app.include_router(ai_router, prefix="/api/v1/ai", tags=["AI"])
+# app.include_router(analytics_router, prefix="/api/v1/analytics", tags=["Analytics"])
+# app.include_router(dashboard_router, prefix="/api/v1/dashboard", tags=["Dashboard"])
+
+
+if __name__ == "__main__":
+    import uvicorn
+
+    uvicorn.run(
+        "app.main:app",
+        host=settings.host,
+        port=settings.port,
+        reload=settings.debug,
+        log_level=settings.log_level.lower(),
+    )

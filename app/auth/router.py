@@ -1,0 +1,355 @@
+"""Authentication API router."""
+
+import uuid
+
+from fastapi import APIRouter, Depends, HTTPException, status
+
+from app.auth.models import User
+from app.auth.permissions import CurrentSuperuser, CurrentUser, get_current_user
+from app.auth.schemas import (
+    AssignRolesRequest,
+    LoginRequest,
+    PermissionCreate,
+    PermissionResponse,
+    RefreshTokenRequest,
+    RoleCreate,
+    RoleResponse,
+    RoleUpdate,
+    Token,
+    UserCreate,
+    UserResponse,
+    UserUpdate,
+)
+from app.auth.service import AuthService, PermissionService, RoleService
+from app.dependencies import DBSession
+
+router = APIRouter()
+
+
+# Authentication endpoints
+@router.post("/register", response_model=UserResponse, status_code=status.HTTP_201_CREATED)
+async def register(user_data: UserCreate, db: DBSession) -> User:
+    """
+    Register a new user.
+    
+    Args:
+        user_data: User registration data
+        db: Database session
+        
+    Returns:
+        Created user
+    """
+    return await AuthService.register_user(db, user_data)
+
+
+@router.post("/login", response_model=Token)
+async def login(login_data: LoginRequest, db: DBSession) -> Token:
+    """
+    Login and get JWT tokens.
+    
+    Args:
+        login_data: Login credentials
+        db: Database session
+        
+    Returns:
+        JWT access and refresh tokens
+    """
+    return await AuthService.authenticate_user(db, login_data)
+
+
+@router.post("/refresh", response_model=Token)
+async def refresh_token(refresh_data: RefreshTokenRequest, db: DBSession) -> Token:
+    """
+    Refresh access token using refresh token.
+    
+    Args:
+        refresh_data: Refresh token data
+        db: Database session
+        
+    Returns:
+        New JWT tokens
+    """
+    return await AuthService.refresh_access_token(db, refresh_data.refresh_token)
+
+
+@router.get("/me", response_model=UserResponse)
+async def get_current_user_info(current_user: CurrentUser) -> User:
+    """
+    Get current user information.
+    
+    Args:
+        current_user: Current authenticated user
+        
+    Returns:
+        Current user data
+    """
+    return current_user
+
+
+@router.put("/me", response_model=UserResponse)
+async def update_current_user_info(
+    user_data: UserUpdate, current_user: CurrentUser, db: DBSession
+) -> User:
+    """
+    Update current user information.
+    
+    Args:
+        user_data: Update data
+        current_user: Current authenticated user
+        db: Database session
+        
+    Returns:
+        Updated user data
+    """
+    return await AuthService.update_user(db, current_user.id, user_data)
+
+
+# User management endpoints (admin only)
+@router.get("/users", response_model=list[UserResponse])
+async def list_users(
+    skip: int = 0,
+    limit: int = 100,
+    current_user: CurrentSuperuser = None,
+    db: DBSession = None,
+) -> list[User]:
+    """
+    List all users (admin only).
+    
+    Args:
+        skip: Number of records to skip
+        limit: Maximum number of records to return
+        current_user: Current superuser
+        db: Database session
+        
+    Returns:
+        List of users
+    """
+    return await AuthService.get_users(db, skip, limit)
+
+
+@router.post("/users", response_model=UserResponse, status_code=status.HTTP_201_CREATED)
+async def create_user(
+    user_data: UserCreate, current_user: CurrentSuperuser, db: DBSession
+) -> User:
+    """
+    Create a new user (admin only).
+    
+    Args:
+        user_data: User creation data
+        current_user: Current superuser
+        db: Database session
+        
+    Returns:
+        Created user
+    """
+    return await AuthService.register_user(db, user_data)
+
+
+@router.get("/users/{user_id}", response_model=UserResponse)
+async def get_user(
+    user_id: uuid.UUID, current_user: CurrentSuperuser, db: DBSession
+) -> User:
+    """
+    Get user by ID (admin only).
+    
+    Args:
+        user_id: User ID
+        current_user: Current superuser
+        db: Database session
+        
+    Returns:
+        User data
+    """
+    user = await AuthService.get_user_by_id(db, user_id)
+    if not user:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="User not found",
+        )
+    return user
+
+
+@router.put("/users/{user_id}", response_model=UserResponse)
+async def update_user(
+    user_id: uuid.UUID,
+    user_data: UserUpdate,
+    current_user: CurrentSuperuser,
+    db: DBSession,
+) -> User:
+    """
+    Update user (admin only).
+    
+    Args:
+        user_id: User ID
+        user_data: Update data
+        current_user: Current superuser
+        db: Database session
+        
+    Returns:
+        Updated user
+    """
+    return await AuthService.update_user(db, user_id, user_data)
+
+
+@router.delete("/users/{user_id}", status_code=status.HTTP_204_NO_CONTENT)
+async def delete_user(
+    user_id: uuid.UUID, current_user: CurrentSuperuser, db: DBSession
+) -> None:
+    """
+    Delete user (admin only).
+    
+    Args:
+        user_id: User ID
+        current_user: Current superuser
+        db: Database session
+    """
+    await AuthService.delete_user(db, user_id)
+
+
+@router.post("/users/{user_id}/roles", response_model=UserResponse)
+async def assign_user_roles(
+    user_id: uuid.UUID,
+    roles_data: AssignRolesRequest,
+    current_user: CurrentSuperuser,
+    db: DBSession,
+) -> User:
+    """
+    Assign roles to a user (admin only).
+    
+    Args:
+        user_id: User ID
+        roles_data: Role assignment data
+        current_user: Current superuser
+        db: Database session
+        
+    Returns:
+        Updated user with roles
+    """
+    return await AuthService.assign_roles(db, user_id, roles_data.role_ids)
+
+
+# Role management endpoints
+@router.get("/roles", response_model=list[RoleResponse])
+async def list_roles(current_user: CurrentUser, db: DBSession) -> list:
+    """
+    List all roles.
+    
+    Args:
+        current_user: Current authenticated user
+        db: Database session
+        
+    Returns:
+        List of roles
+    """
+    return await RoleService.get_roles(db)
+
+
+@router.post("/roles", response_model=RoleResponse, status_code=status.HTTP_201_CREATED)
+async def create_role(
+    role_data: RoleCreate, current_user: CurrentSuperuser, db: DBSession
+):
+    """
+    Create a new role (admin only).
+    
+    Args:
+        role_data: Role creation data
+        current_user: Current superuser
+        db: Database session
+        
+    Returns:
+        Created role
+    """
+    return await RoleService.create_role(db, role_data)
+
+
+@router.get("/roles/{role_id}", response_model=RoleResponse)
+async def get_role(role_id: uuid.UUID, current_user: CurrentUser, db: DBSession):
+    """
+    Get role by ID.
+    
+    Args:
+        role_id: Role ID
+        current_user: Current authenticated user
+        db: Database session
+        
+    Returns:
+        Role data
+    """
+    role = await RoleService.get_role_by_id(db, role_id)
+    if not role:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Role not found",
+        )
+    return role
+
+
+@router.put("/roles/{role_id}", response_model=RoleResponse)
+async def update_role(
+    role_id: uuid.UUID,
+    role_data: RoleUpdate,
+    current_user: CurrentSuperuser,
+    db: DBSession,
+):
+    """
+    Update role (admin only).
+    
+    Args:
+        role_id: Role ID
+        role_data: Update data
+        current_user: Current superuser
+        db: Database session
+        
+    Returns:
+        Updated role
+    """
+    return await RoleService.update_role(db, role_id, role_data)
+
+
+@router.delete("/roles/{role_id}", status_code=status.HTTP_204_NO_CONTENT)
+async def delete_role(role_id: uuid.UUID, current_user: CurrentSuperuser, db: DBSession) -> None:
+    """
+    Delete role (admin only).
+    
+    Args:
+        role_id: Role ID
+        current_user: Current superuser
+        db: Database session
+    """
+    await RoleService.delete_role(db, role_id)
+
+
+# Permission management endpoints
+@router.get("/permissions", response_model=list[PermissionResponse])
+async def list_permissions(current_user: CurrentUser, db: DBSession) -> list:
+    """
+    List all permissions.
+    
+    Args:
+        current_user: Current authenticated user
+        db: Database session
+        
+    Returns:
+        List of permissions
+    """
+    return await PermissionService.get_permissions(db)
+
+
+@router.post(
+    "/permissions", response_model=PermissionResponse, status_code=status.HTTP_201_CREATED
+)
+async def create_permission(
+    permission_data: PermissionCreate, current_user: CurrentSuperuser, db: DBSession
+):
+    """
+    Create a new permission (admin only).
+    
+    Args:
+        permission_data: Permission creation data
+        current_user: Current superuser
+        db: Database session
+        
+    Returns:
+        Created permission
+    """
+    return await PermissionService.create_permission(db, permission_data)

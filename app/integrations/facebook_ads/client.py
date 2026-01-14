@@ -1,0 +1,247 @@
+"""Facebook Ads API client."""
+
+from datetime import datetime, timedelta
+from typing import Any
+
+from facebook_business.adobjects.adaccount import AdAccount
+from facebook_business.adobjects.campaign import Campaign
+from facebook_business.adobjects.adset import AdSet
+from facebook_business.adobjects.ad import Ad
+from facebook_business.adobjects.adsinsights import AdsInsights
+from facebook_business.api import FacebookAdsApi
+
+from app.config import get_settings
+from app.integrations.base import BaseIntegration
+from app.logging_config import get_logger
+
+logger = get_logger(__name__)
+settings = get_settings()
+
+
+class FacebookAdsClient(BaseIntegration):
+    """Client for Facebook Ads API integration."""
+
+    def __init__(self):
+        """Initialize Facebook Ads client."""
+        super().__init__(
+            api_key=settings.facebook_access_token,
+        )
+        self.app_id = settings.facebook_app_id
+        self.app_secret = settings.facebook_app_secret
+        self.api: FacebookAdsApi | None = None
+
+    async def authenticate(self) -> bool:
+        """
+        Initialize Facebook Ads API.
+        
+        Returns:
+            True if authentication successful
+        """
+        try:
+            FacebookAdsApi.init(
+                app_id=self.app_id,
+                app_secret=self.app_secret,
+                access_token=self.api_key,
+            )
+            self.api = FacebookAdsApi.get_default_api()
+            logger.info("facebook_ads_authentication_successful")
+            return True
+        except Exception as e:
+            logger.error("facebook_ads_authentication_failed", error=str(e))
+            return False
+
+    async def fetch_data(self, **kwargs) -> dict[str, Any]:
+        """
+        Fetch data from Facebook Ads API.
+        
+        Args:
+            **kwargs: Facebook Ads-specific parameters
+            
+        Returns:
+            Fetched data
+        """
+        account_id = kwargs.get("account_id")
+        data_type = kwargs.get("type", "campaigns")
+        
+        if not account_id:
+            raise ValueError("account_id is required")
+
+        account = AdAccount(f"act_{account_id}")
+        
+        if data_type == "campaigns":
+            return await self.get_campaigns(account)
+        elif data_type == "adsets":
+            return await self.get_adsets(account)
+        elif data_type == "ads":
+            return await self.get_ads(account)
+        elif data_type == "insights":
+            return await self.get_insights(account, **kwargs)
+        else:
+            raise ValueError(f"Unknown data type: {data_type}")
+
+    async def get_campaigns(self, account: AdAccount) -> list[dict[str, Any]]:
+        """
+        Get all campaigns for an account.
+        
+        Args:
+            account: Facebook Ad Account
+            
+        Returns:
+            List of campaigns
+        """
+        campaigns = account.get_campaigns(
+            fields=[
+                Campaign.Field.id,
+                Campaign.Field.name,
+                Campaign.Field.status,
+                Campaign.Field.objective,
+                Campaign.Field.created_time,
+                Campaign.Field.updated_time,
+            ]
+        )
+        
+        return [dict(campaign) for campaign in campaigns]
+
+    async def get_adsets(self, account: AdAccount) -> list[dict[str, Any]]:
+        """
+        Get all ad sets for an account.
+        
+        Args:
+            account: Facebook Ad Account
+            
+        Returns:
+            List of ad sets
+        """
+        adsets = account.get_ad_sets(
+            fields=[
+                AdSet.Field.id,
+                AdSet.Field.name,
+                AdSet.Field.status,
+                AdSet.Field.campaign_id,
+                AdSet.Field.daily_budget,
+                AdSet.Field.lifetime_budget,
+                AdSet.Field.created_time,
+                AdSet.Field.updated_time,
+            ]
+        )
+        
+        return [dict(adset) for adset in adsets]
+
+    async def get_ads(self, account: AdAccount) -> list[dict[str, Any]]:
+        """
+        Get all ads for an account.
+        
+        Args:
+            account: Facebook Ad Account
+            
+        Returns:
+            List of ads
+        """
+        ads = account.get_ads(
+            fields=[
+                Ad.Field.id,
+                Ad.Field.name,
+                Ad.Field.status,
+                Ad.Field.adset_id,
+                Ad.Field.campaign_id,
+                Ad.Field.created_time,
+                Ad.Field.updated_time,
+            ]
+        )
+        
+        return [dict(ad) for ad in ads]
+
+    async def get_insights(
+        self,
+        account: AdAccount,
+        date_from: str | None = None,
+        date_to: str | None = None,
+        level: str = "campaign",
+    ) -> list[dict[str, Any]]:
+        """
+        Get insights/metrics for an account.
+        
+        Args:
+            account: Facebook Ad Account
+            date_from: Start date (YYYY-MM-DD)
+            date_to: End date (YYYY-MM-DD)
+            level: Aggregation level (account, campaign, adset, ad)
+            
+        Returns:
+            List of insights
+        """
+        # Default to last 30 days
+        if not date_from:
+            date_from = (datetime.now() - timedelta(days=30)).strftime("%Y-%m-%d")
+        if not date_to:
+            date_to = datetime.now().strftime("%Y-%m-%d")
+
+        params = {
+            "time_range": {"since": date_from, "until": date_to},
+            "level": level,
+        }
+
+        insights = account.get_insights(
+            fields=[
+                AdsInsights.Field.impressions,
+                AdsInsights.Field.clicks,
+                AdsInsights.Field.spend,
+                AdsInsights.Field.reach,
+                AdsInsights.Field.frequency,
+                AdsInsights.Field.cpc,
+                AdsInsights.Field.cpm,
+                AdsInsights.Field.ctr,
+                AdsInsights.Field.conversions,
+                AdsInsights.Field.cost_per_conversion,
+            ],
+            params=params,
+        )
+        
+        return [dict(insight) for insight in insights]
+
+    async def sync(self, **kwargs) -> None:
+        """
+        Sync Facebook Ads data to database.
+        
+        Args:
+            **kwargs: Sync parameters (account_id, date_from, date_to)
+        """
+        account_id = kwargs.get("account_id")
+        if not account_id:
+            raise ValueError("account_id is required for Facebook Ads sync")
+
+        logger.info("facebook_ads_sync_started", account_id=account_id)
+
+        try:
+            await self.authenticate()
+            account = AdAccount(f"act_{account_id}")
+
+            # Fetch campaigns
+            campaigns = await self.get_campaigns(account)
+            
+            # Fetch ad sets
+            adsets = await self.get_adsets(account)
+            
+            # Fetch ads
+            ads = await self.get_ads(account)
+            
+            # Fetch insights
+            insights = await self.get_insights(
+                account,
+                date_from=kwargs.get("date_from"),
+                date_to=kwargs.get("date_to"),
+            )
+
+            # TODO: Store data in database
+            logger.info(
+                "facebook_ads_sync_completed",
+                account_id=account_id,
+                campaigns_count=len(campaigns),
+                adsets_count=len(adsets),
+                ads_count=len(ads),
+                insights_count=len(insights),
+            )
+
+        except Exception as e:
+            logger.error("facebook_ads_sync_failed", account_id=account_id, error=str(e))
+            raise
