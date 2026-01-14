@@ -27,9 +27,5 @@ COPY supervisord.conf /etc/supervisord.conf
 # Expose ports (API + Flower)
 EXPOSE 3050 5555
 
-# Health check
-# HEALTHCHECK --interval=30s --timeout=10s --start-period=5s --retries=3 \
-    # CMD python -c "import urllib.request; urllib.request.urlopen('http://localhost:3050/health')"
-
 # Run supervisord
 CMD ["uv", "run", "supervisord", "-c", "/etc/supervisord.conf"]
