@@ -22,6 +22,7 @@ from app.auth.schemas import (
     UserCreate,
     UserResponse,
     UserUpdate,
+    UserResponseCreate,
 )
 from app.auth.service import AuthService, ClientService, PermissionService, RoleService
 from app.dependencies import DBSession
@@ -141,12 +142,13 @@ async def update_client(
     return await ClientService.update_client(db, client_id, client_data)
 
 
-@router.delete("/clients/{client_id}", status_code=status.HTTP_204_NO_CONTENT)
+@router.delete("/clients/{client_id}")
 async def delete_client(
     client_id: uuid.UUID, current_user: CurrentSuperuser, db: DBSession
 ):
     """Delete client (Superadmin only)."""
     await ClientService.delete_client(db, client_id)
+    return 'Client Deleted Successfully'
 
 
 # User management endpoints (Admin only)
@@ -180,7 +182,7 @@ async def list_users(
     )
 
 
-@router.post("/users", response_model=UserResponse, status_code=status.HTTP_201_CREATED)
+@router.post("/users", response_model=UserResponseCreate, status_code=status.HTTP_201_CREATED)
 async def create_user(
     user_data: UserCreate, current_user: CurrentUser, db: DBSession
 ) -> User:
@@ -244,7 +246,7 @@ async def get_user(
     )
 
 
-@router.put("/users/{user_id}", response_model=UserResponse)
+@router.put("/users/{user_id}", response_model=UserResponseCreate)
 async def update_user(
     user_id: uuid.UUID,
     user_data: UserUpdate,
@@ -271,7 +273,7 @@ async def update_user(
     return await AuthService.update_user(db, user_id, user_data)
 
 
-@router.delete("/users/{user_id}", status_code=status.HTTP_204_NO_CONTENT)
+@router.delete("/users/{user_id}")
 async def delete_user(
     user_id: uuid.UUID, current_user: CurrentUser, db: DBSession
 ) -> None:
@@ -288,6 +290,7 @@ async def delete_user(
              raise HTTPException(status_code=403, detail="Not enough permissions")
 
     await AuthService.delete_user(db, user_id)
+    return 'User Deleted Successfully'
 
 
 @router.post("/users/{user_id}/roles", response_model=UserResponse)
@@ -392,7 +395,7 @@ async def update_role(
     return await RoleService.update_role(db, role_id, role_data)
 
 
-@router.delete("/roles/{role_id}", status_code=status.HTTP_204_NO_CONTENT)
+@router.delete("/roles/{role_id}")
 async def delete_role(role_id: uuid.UUID, current_user: CurrentSuperuser, db: DBSession) -> None:
     """
     Delete role (admin only).
@@ -403,6 +406,7 @@ async def delete_role(role_id: uuid.UUID, current_user: CurrentSuperuser, db: DB
         db: Database session
     """
     await RoleService.delete_role(db, role_id)
+    return 'Role Deleted Successfully'
 
 
 # Permission management endpoints

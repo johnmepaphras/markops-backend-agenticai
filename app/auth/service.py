@@ -6,6 +6,7 @@ from datetime import timedelta
 from fastapi import HTTPException, status
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm import selectinload
 
 from app.auth.jwt import (
     create_access_token,
@@ -184,8 +185,16 @@ class AuthService:
     @staticmethod
     async def get_users(db: AsyncSession, skip: int = 0, limit: int = 100) -> list[User]:
         """Get list of users."""
-        result = await db.execute(select(User).offset(skip).limit(limit))
-        return list(result.scalars().all())
+        result = await db.execute(
+        select(User)
+        .options(
+            selectinload(User.roles),
+            selectinload(User.client),
+        )
+        .offset(skip)
+        .limit(limit)
+        )
+        return result.scalars().all()
 
     @staticmethod
     async def update_user(

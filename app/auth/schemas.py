@@ -76,7 +76,19 @@ class UserResponse(UserBase):
     updated_at: datetime
     client_id: uuid.UUID | None = None
     client: ClientResponse | None = None
-    roles: list["RoleResponse"] = []
+    roles: list["RoleResponse"] = Field(default_factory=list)
+
+class UserResponseCreate(UserBase):
+    """Schema for user response."""
+
+    model_config = ConfigDict(from_attributes=True)
+
+    id: uuid.UUID
+    is_active: bool
+    is_superuser: bool
+    created_at: datetime
+    updated_at: datetime
+    client_id: uuid.UUID | None = None
 
 
 # Role schemas
