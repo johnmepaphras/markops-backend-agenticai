@@ -1,11 +1,17 @@
 """Service for analytics data aggregation and processing."""
 
+import os
 from datetime import date, timedelta
 from typing import Any
+import warnings
 
+from fastapi import HTTPException, UploadFile
+import pandas as pd
 import polars as pl
+from sqlalchemy import delete, insert, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.analytics.models import ReportUpload
 from app.analytics.processors.metrics import MetricsCalculator
 from app.analytics.schemas import (
     CampaignPerformance,
@@ -15,6 +21,7 @@ from app.analytics.schemas import (
     TrendPoint,
     UnifiedMetric,
 )
+from app.analytics.validators import CAMPAIGN_REPORT_COLUMNS
 from app.integrations.facebook_ads.client import FacebookAdsClient
 from app.integrations.google_ads.client import GoogleAdsClient
 from app.integrations.semrush.client import SEMrushClient
@@ -452,3 +459,113 @@ class AnalyticsService:
         cleaned_metrics = DataCleaner.remove_duplicates(cleaned_metrics)
         
         return cleaned_metrics
+
+    #file
+    async def ingest_excel_report(
+            self,
+            file: UploadFile,
+            upload_path: str,
+        ) -> dict:
+
+            if not file.filename.endswith((".xls", ".xlsx")):
+                raise HTTPException(status_code=400, detail="Invalid file type")
+            
+            warnings.filterwarnings(
+                "ignore",
+                message="Workbook contains no default style*",
+            )
+
+            file_path = f"{upload_path}/{file.filename}"
+            contents = await file.read()
+            with open(file_path, "wb") as f:
+                f.write(contents)
+
+            df = pd.read_excel(file_path)
+
+            # report_type = AnalyticsService._detect_report_type(df)
+
+            # if report_type == "campaign_report":
+            AnalyticsService._validate_campaign_report(df)
+
+            records = AnalyticsService._prepare_rows(
+                df=df,
+                report_type="campaign_report",
+                filename=file.filename,
+            )
+
+            await self.session.execute(insert(ReportUpload), records)
+            await self.session.commit()
+
+            return {
+                "report_type": "campaign_report",
+                "rows_ingested": len(records),
+            }
+
+    async def get_reports(self, report_type: str | None = None):
+        stmt = select(ReportUpload)
+
+        if report_type:
+            stmt = stmt.where(ReportUpload.report_type == report_type)
+
+        result = await self.session.execute(stmt)
+        return result.scalars().all()
+
+    async def get_report_rows(self, report_id: int):
+        stmt = select(ReportUpload).where(ReportUpload.id == report_id)
+        result = await self.session.execute(stmt)
+        report = result.scalar_one_or_none()
+
+        if not report:
+            raise HTTPException(status_code=404, detail="Report not found")
+
+        return report
+
+    async def delete_report(self, report_id: int):
+        stmt = select(ReportUpload).where(ReportUpload.id == report_id)
+        result = await self.session.execute(stmt)
+        report = result.scalar_one_or_none()
+
+        if not report:
+            raise HTTPException(status_code=404, detail="Report not found")
+
+        file_path = os.path.join("app/uploads", report.filename)
+        if os.path.exists(file_path):
+            os.remove(file_path)
+
+        await self.session.execute(
+            delete(ReportUpload).where(ReportUpload.id == report_id)
+        )
+        await self.session.commit()
+
+        return {"message": "Report and file deleted successfully"}
+    
+    # @staticmethod
+    # def _detect_report_type(df: pd.DataFrame) -> str:
+    #     if CAMPAIGN_REPORT_COLUMNS.issubset(set(df.columns)):
+    #         return "campaign_report"
+
+    #     raise HTTPException(
+    #         status_code=400,
+    #         detail="Unsupported report format",
+    #     )
+
+    @staticmethod
+    def _validate_campaign_report(df: pd.DataFrame) -> None:
+        missing = CAMPAIGN_REPORT_COLUMNS - set(df.columns)
+        if missing:
+            raise HTTPException(
+                status_code=400,
+                detail=f"Missing columns: {missing}",
+            )
+
+    @staticmethod
+    def _prepare_rows(df, report_type, filename):
+        df = df.fillna("")
+        return [
+            {
+                "report_type": report_type,
+                "filename": filename,
+                "row_data": row,
+            }
+            for row in df.to_dict(orient="records")
+        ]

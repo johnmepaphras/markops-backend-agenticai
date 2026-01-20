@@ -4,7 +4,7 @@ import uuid
 from datetime import date, datetime
 from typing import TYPE_CHECKING
 
-from sqlalchemy import Date, Float, ForeignKey, String, Text
+from sqlalchemy import JSON, Column, Date, DateTime, Float, ForeignKey, Integer, String, Text
 from sqlalchemy.dialects.postgresql import JSONB, UUID
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
@@ -103,3 +103,13 @@ class Dashboard(Base):
 
     def __repr__(self) -> str:
         return f"<Dashboard {self.name}>"
+    
+
+class ReportUpload(Base):
+    __tablename__ = "report_uploads"
+
+    id = Column(Integer, primary_key=True, index=True)
+    report_type = Column(String, index=True)
+    filename = Column(String)
+    row_data = Column(JSON)      # stores entire row as JSON
+    uploaded_at = Column(DateTime, default=datetime.utcnow)
