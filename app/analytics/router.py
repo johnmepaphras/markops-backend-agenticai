@@ -1,11 +1,14 @@
 """API router for analytics endpoints."""
 
+import os
 from datetime import date, timedelta
 from typing import Annotated
 
-from fastapi import APIRouter, Depends, Query
+from fastapi import APIRouter, Depends, File, HTTPException, Query, UploadFile
+import pandas as pd
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.analytics.models import ReportUpload
 from app.analytics.schemas import (
     CampaignPerformance,
     DashboardMetrics,
@@ -15,6 +18,7 @@ from app.analytics.schemas import (
 from app.analytics.service import AnalyticsService
 from app.auth.permissions import require_role
 from app.database import get_db
+from app.dependencies import DBSession
 
 router = APIRouter(prefix="/analytics", tags=["analytics"])
 
@@ -113,3 +117,37 @@ async def get_platform_performance(
         start_date = end_date - timedelta(days=30)
         
     return await service.get_platform_performance(start_date, end_date)
+
+UPLOAD_DIR = "app/uploads"
+os.makedirs(UPLOAD_DIR, exist_ok=True)
+
+@router.post("/upload")
+async def upload_report(
+    file: UploadFile = File(...),
+    service: AnalyticsService = Depends(get_analytics_service)
+):
+    return await service.ingest_excel_report(
+        file=file,
+        upload_path=UPLOAD_DIR,
+    )
+
+@router.get("/reports")
+async def list_reports(
+    report_type: str | None = Query(None),
+    service: AnalyticsService = Depends(get_analytics_service)
+):
+    return await service.get_reports(report_type)
+
+@router.get("/reports/{report_id}")
+async def get_report(
+    report_id: int,
+    service: AnalyticsService = Depends(get_analytics_service)
+):
+    return await service.get_report_rows(report_id)
+
+@router.delete("/reports/{report_id}")
+async def delete_report(
+    report_id: int,
+    service: AnalyticsService = Depends(get_analytics_service)
+):
+    return await service.delete_report(report_id)
