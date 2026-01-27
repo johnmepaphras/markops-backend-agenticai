@@ -26,6 +26,7 @@ from app.integrations.facebook_ads.client import FacebookAdsClient
 from app.integrations.google_ads.client import GoogleAdsClient
 from app.integrations.semrush.client import SEMrushClient
 from app.logging_config import get_logger
+from app.utils.blob_storage import upload_file_to_blob
 
 logger = get_logger(__name__)
 
@@ -461,11 +462,55 @@ class AnalyticsService:
         return cleaned_metrics
 
     #file
+    #store file data directly in db
+    # async def ingest_excel_report(
+    #         self,
+    #         file: UploadFile,
+    #         upload_path: str,
+    #     ) -> dict:
+
+    #         if not file.filename.endswith((".xls", ".xlsx")):
+    #             raise HTTPException(status_code=400, detail="Invalid file type")
+            
+    #         warnings.filterwarnings(
+    #             "ignore",
+    #             message="Workbook contains no default style*",
+    #         )
+
+    #         file_path = f"{upload_path}/{file.filename}"
+    #         contents = await file.read()
+    #         with open(file_path, "wb") as f:
+    #             f.write(contents)
+
+    #         df = pd.read_excel(file_path)
+
+    #         # report_type = AnalyticsService._detect_report_type(df)
+
+    #         # if report_type == "campaign_report":
+    #         AnalyticsService._validate_campaign_report(df)
+
+    #         records = AnalyticsService._prepare_rows(
+    #             df=df,
+    #             report_type="campaign_report",
+    #             filename=file.filename,
+    #         )
+
+    #         await self.session.execute(insert(ReportUpload), records)
+    #         await self.session.commit()
+
+    #         return {
+    #             "report_type": "campaign_report",
+    #             "rows_ingested": len(records),
+    #         }
+
+    #store file in blob storage and store meta data in db
     async def ingest_excel_report(
             self,
             file: UploadFile,
-            upload_path: str,
         ) -> dict:
+            
+            #need to fetch this from router
+            client_id = 'test-874e6650989r87rr'
 
             if not file.filename.endswith((".xls", ".xlsx")):
                 raise HTTPException(status_code=400, detail="Invalid file type")
@@ -475,30 +520,44 @@ class AnalyticsService:
                 message="Workbook contains no default style*",
             )
 
-            file_path = f"{upload_path}/{file.filename}"
+            temp_dir = "/tmp/uploads"
+            os.makedirs(temp_dir, exist_ok=True)
+
+            local_file_path = os.path.join(temp_dir, file.filename)
+
             contents = await file.read()
-            with open(file_path, "wb") as f:
+            with open(local_file_path, "wb") as f:
                 f.write(contents)
 
-            df = pd.read_excel(file_path)
+            df = pd.read_excel(local_file_path)
 
-            # report_type = AnalyticsService._detect_report_type(df)
-
-            # if report_type == "campaign_report":
             AnalyticsService._validate_campaign_report(df)
 
-            records = AnalyticsService._prepare_rows(
-                df=df,
-                report_type="campaign_report",
-                filename=file.filename,
+            blob_url = upload_file_to_blob(
+                local_file_path=local_file_path,
+                clientId=client_id,
             )
 
-            await self.session.execute(insert(ReportUpload), records)
+            record = {
+                "report_type": "campaign_report",
+                "filename": file.filename,
+                "row_data": {
+                    "filename": file.filename,
+                    "blob_url": blob_url,
+                    "campaign_type": "campaign_report",
+                    "client_id": client_id,
+                    "size": file.size,
+                },
+            }
+
+            await self.session.execute(
+                insert(ReportUpload).values(record)
+            )
             await self.session.commit()
 
             return {
                 "report_type": "campaign_report",
-                "rows_ingested": len(records),
+                "blob_url": blob_url,
             }
 
     async def get_reports(self, report_type: str | None = None):

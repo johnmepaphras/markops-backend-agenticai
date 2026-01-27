@@ -118,17 +118,26 @@ async def get_platform_performance(
         
     return await service.get_platform_performance(start_date, end_date)
 
-UPLOAD_DIR = "app/uploads"
-os.makedirs(UPLOAD_DIR, exist_ok=True)
+# UPLOAD_DIR = "app/uploads"
+# os.makedirs(UPLOAD_DIR, exist_ok=True)
+
+# @router.post("/upload")
+# async def upload_report(
+#     file: UploadFile = File(...),
+#     service: AnalyticsService = Depends(get_analytics_service)
+# ):
+#     return await service.ingest_excel_report(
+#         file=file,
+#         upload_path=UPLOAD_DIR,
+#     )
 
 @router.post("/upload")
 async def upload_report(
     file: UploadFile = File(...),
-    service: AnalyticsService = Depends(get_analytics_service)
+    service: AnalyticsService = Depends(get_analytics_service),
 ):
     return await service.ingest_excel_report(
         file=file,
-        upload_path=UPLOAD_DIR,
     )
 
 @router.get("/reports")
