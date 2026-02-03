@@ -1,8 +1,9 @@
 """Service for analytics data aggregation and processing."""
 
 import os
-from datetime import date, timedelta
+from datetime import date, datetime, timedelta
 from typing import Any
+import uuid
 import warnings
 
 from fastapi import HTTPException, UploadFile
@@ -10,8 +11,10 @@ import pandas as pd
 import polars as pl
 from sqlalchemy import delete, insert, select
 from sqlalchemy.ext.asyncio import AsyncSession
+from uuid import UUID
 
-from app.analytics.models import ReportUpload
+from app.analytics.metric_registry import METRIC_REGISTRY
+from app.analytics.models import AnalyticsRequest, AnalyticsResult, ReportUpload
 from app.analytics.processors.metrics import MetricsCalculator
 from app.analytics.schemas import (
     CampaignPerformance,
@@ -504,7 +507,7 @@ class AnalyticsService:
     #         }
 
     #store file in blob storage and store meta data in db
-    async def ingest_excel_report(
+    async def upload_excel_report(
             self,
             file: UploadFile,
         ) -> dict:
@@ -628,3 +631,158 @@ class AnalyticsService:
             }
             for row in df.to_dict(orient="records")
         ]
+    
+    async def create_analytics_request(self, payload):
+        request = AnalyticsRequest(
+            id=uuid.uuid4(),
+            source_type=payload.source_type,
+            source_id=payload.source_id,
+            # account_id=payload.account_id,
+            metrics=payload.metrics,
+            filters = payload.filters.model_dump(mode="json") if payload.filters else None,
+            status="PENDING",
+        )
+
+        self.session.add(request)
+        await self.session.commit()
+
+        print('here')
+        return request.id
+
+
+    async def get_analytics_result(self, request_id: UUID):
+        request = await self.session.get(AnalyticsRequest, request_id)
+
+        results = await self.session.execute(
+            select(AnalyticsResult)
+            .where(AnalyticsResult.analytics_request_id == request_id)
+        )
+
+        return {
+            "status": request.status,
+            "metrics": [
+                {"name": r.metric_name, "value": r.metric_value}
+                for r in results.scalars()
+            ],
+        }
+    
+    async def store_results(
+    self,
+    request_id: UUID,
+    results: dict[str, float],
+    ):
+        rows = [
+            AnalyticsResult(
+                id=uuid.uuid4(),
+                analytics_request_id=request_id,
+                metric_name=metric,
+                metric_value=value,
+            )
+            for metric, value in results.items()
+        ]
+
+        self.session.add_all(rows)
+        await self.session.commit()
+
+    async def update_status(
+    self,
+    request: AnalyticsRequest,
+    status: str,
+    ):
+        request.status = status
+        if status == "COMPLETED":
+            request.completed_at = datetime.utcnow()
+
+        self.session.add(request)
+        await self.session.commit()
+
+    async def fail_request(
+    self,
+    request_id: UUID,
+    error: str,
+    ):
+        request = await self.session.get(AnalyticsRequest, request_id)
+        request.status = "FAILED"
+        request.error_message = error
+
+        self.session.add(request)
+        await self.session.commit()
+
+    async def get_blob_url_from_db(
+    self,
+    file_id: int,
+    ) -> str:
+        print(5)
+        print(file_id)
+        result = await self.session.execute(
+            select(ReportUpload.row_data)
+            .where(ReportUpload.id == file_id)
+        )
+        row_data = result.scalar_one_or_none()
+        print('blob_url')
+        print(row_data)
+
+        if not row_data:
+            raise ValueError("File not found")
+
+        return row_data["blob_url"]
+    
+    async def get_request(self, request_id: uuid.UUID):
+        print('here fetch request')
+        stmt = select(AnalyticsRequest).where(
+            AnalyticsRequest.id == request_id
+        )
+        result = await self.session.execute(stmt)
+        request = result.scalar_one_or_none()
+        print('here fetch request 1')
+        if not request:
+            raise HTTPException(
+                status_code=404,
+                detail=f"Analytics request {request_id} not found",
+            )
+        print(request)
+
+        return request
+    
+    def apply_filters(df: pd.DataFrame, filters: dict | None) -> pd.DataFrame:
+        print('here apply_filters')
+        if not filters:
+            return df
+
+        if filters.get("date_from") and "Date" in df.columns:
+            df = df[df["Date"] >= filters["date_from"]]
+
+        if filters.get("date_to") and "Date" in df.columns:
+            df = df[df["Date"] <= filters["date_to"]]
+
+        if filters.get("campaign_type") and "Campaign type" in df.columns:
+            df = df[df["Campaign type"] == filters["campaign_type"]]
+
+        return df
+
+    def compute_metrics(
+    df: pd.DataFrame,
+    metrics: list[str],
+    ) -> dict[str, float]:
+        results = {}
+
+        for metric in metrics:
+            config = METRIC_REGISTRY.get(metric)
+            if not config:
+                raise ValueError(f"Unsupported metric: {metric}")
+
+            values = {}
+            for col, agg in config["aggregate"].items():
+                if col not in df.columns:
+                    raise ValueError(f"Missing column '{col}' for metric '{metric}'")
+
+                if agg == "sum":
+                    values[col] = df[col].sum()
+                elif agg == "mean":
+                    values[col] = df[col].mean()
+
+            results[metric] = config["func"](**values)
+
+        return results
+
+

@@ -1,12 +1,19 @@
 """Celery tasks for data synchronization."""
 
+import asyncio
 from datetime import datetime, timedelta
+import uuid
 
+from sqlalchemy import UUID
+
+from app.analytics.service import AnalyticsService
+from app.database import AsyncSessionLocal
 from app.integrations.facebook_ads.client import FacebookAdsClient
 from app.integrations.google_ads.client import GoogleAdsClient
 from app.integrations.google_sheets.client import GoogleSheetsClient
 from app.integrations.semrush.client import SEMrushClient
 from app.logging_config import get_logger
+from app.tasks.analytics_source import FileAnalyticsSource
 from app.tasks.celery_app import celery_app
 
 logger = get_logger(__name__)
@@ -186,3 +193,52 @@ def sync_all_integrations() -> dict:
     except Exception as e:
         logger.error("sync_all_integrations_task_failed", error=str(e))
         raise
+
+@celery_app.task(bind=True, autoretry_for=(Exception,), retry_kwargs={"max_retries": 3, "countdown": 10})
+def run_analytics_task(self, request_id: uuid.UUID):
+    print(2)
+    asyncio.run(_run_analytics(request_id))
+
+async def _run_analytics(request_id: uuid.UUID):
+    async with AsyncSessionLocal() as session:
+        service = AnalyticsService(session)
+
+        request = await service.get_request(request_id)
+        print(3)
+        await service.update_status(request, "RUNNING")
+        print(4)
+        try:
+            source = await resolve_source(request)
+            df = await source.load_dataframe()
+            print(df)
+            print(request.filters)
+            df = service.apply_filters(df, request.filters)
+
+            results = service.compute_metrics(df, request.metrics)
+
+            await service.store_results(request.id, results)
+            await service.update_status(request, "COMPLETED")
+
+        except Exception as e:
+            await service.fail_request(request.id, str(e))
+
+async def resolve_source(request):
+    async with AsyncSessionLocal() as session:
+        service = AnalyticsService(session)
+        print(4)
+        print(request.source_type)
+        print(request.source_id)
+        if request.source_type == "file":
+            blob_url = await service.get_blob_url_from_db(request.source_id)
+            print(blob_url)
+            return FileAnalyticsSource(blob_url)
+
+        if request.source_type == "google_analytics":
+            return 'Google Source Implementation Pending'
+
+        if request.source_type == "facebook_ads":
+            return 'Facebook Ads Implementation Pending'
+
+        raise ValueError("Unsupported source type")
+
+

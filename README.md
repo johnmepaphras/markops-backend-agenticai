@@ -262,3 +262,13 @@ docker-compose up --build
 
 ## Run the Project
 uv run uvicorn app.main:app --host 0.0.0.0 --port 8000 --reload
+
+## Alembic Migration Steps
+alembic revision --autogenerate -m "create analytics_requests table"
+alembic upgrade head
+
+## Virtual Environment
+.venv\Scripts\activate
+
+## Run celery
+celery -A app.tasks.celery_app.celery_app worker --pool=solo --loglevel=info

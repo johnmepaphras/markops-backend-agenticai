@@ -1,7 +1,8 @@
 """Pydantic schemas for analytics data standardization."""
 
 from datetime import date
-from typing import Any, Literal
+from typing import Any, Dict, List, Literal, Optional
+from uuid import UUID
 
 from pydantic import BaseModel, Field, field_validator
 
@@ -106,3 +107,20 @@ class PlatformPerformance(BaseModel):
     cpa: float
     ctr: float
     cpc: float
+
+class AnalyticsFilters(BaseModel):
+    start_date: Optional[date] = None
+    end_date: Optional[date] = None
+
+class AnalyticsComputeRequest(BaseModel):
+    source_type: str  # file | google_analytics | facebook_ads
+    metrics: List[str]
+    filters: Optional[Dict[str, Any]] = None
+    source_id: Optional[int] = None
+    account_id: Optional[str] = None
+    filters: Optional[AnalyticsFilters] = None
+
+
+class AnalyticsResponse(BaseModel):
+    request_id: UUID
+    status: str
