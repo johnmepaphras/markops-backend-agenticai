@@ -86,12 +86,19 @@ if settings.environment == "production":
     )
 
 # Add CORS middleware
+# app.add_middleware(
+#     CORSMiddleware,
+#     allow_origins=settings.cors_origins_list,
+#     allow_credentials=settings.cors_credentials,
+#     allow_methods=settings.cors_methods_list,
+#     allow_headers=settings.cors_headers_list,
+# )
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=settings.cors_origins_list,
-    allow_credentials=settings.cors_credentials,
-    allow_methods=settings.cors_methods_list,
-    allow_headers=settings.cors_headers_list,
+    allow_origins=["http://localhost:3000", "http://localhost:8000", "http://localhost:8000/", "localhost:8000", "localhost:8000/", "http://localhost:8080", "http://localhost:8080/", "localhost:8080", "localhost:8080/"],
+    allow_credentials=True,
+    allow_methods=["GET", "POST", "PUT", "PATCH", "DELETE"],
+    allow_headers=["*"],
 )
 
 # Mount Prometheus metrics endpoint
