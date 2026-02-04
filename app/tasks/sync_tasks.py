@@ -15,6 +15,7 @@ from app.integrations.semrush.client import SEMrushClient
 from app.logging_config import get_logger
 from app.tasks.analytics_source import FileAnalyticsSource
 from app.tasks.celery_app import celery_app
+from app.analytics.excel_utils import normalize_columns
 
 logger = get_logger(__name__)
 
@@ -210,11 +211,15 @@ async def _run_analytics(request_id: uuid.UUID):
         try:
             source = await resolve_source(request)
             df = await source.load_dataframe()
+            df = normalize_columns(df)
+            print('after normalize column')
             print(df)
             print(request.filters)
             df = service.apply_filters(df, request.filters)
-
+            print(df)
             results = service.compute_metrics(df, request.metrics)
+            print('results')
+            print(results)
 
             await service.store_results(request.id, results)
             await service.update_status(request, "COMPLETED")

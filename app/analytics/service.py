@@ -511,6 +511,7 @@ class AnalyticsService:
             self,
             file: UploadFile,
         ) -> dict:
+            print('here')
             
             #need to fetch this from router
             client_id = 'test-874e6650989r87rr'
@@ -671,6 +672,7 @@ class AnalyticsService:
     request_id: UUID,
     results: dict[str, float],
     ):
+        print('here in results')
         rows = [
             AnalyticsResult(
                 id=uuid.uuid4(),
@@ -744,16 +746,16 @@ class AnalyticsService:
 
         return request
     
-    def apply_filters(df: pd.DataFrame, filters: dict | None) -> pd.DataFrame:
+    def apply_filters(self, df: pd.DataFrame, filters: dict | None) -> pd.DataFrame:
         print('here apply_filters')
         if not filters:
             return df
 
-        if filters.get("date_from") and "Date" in df.columns:
-            df = df[df["Date"] >= filters["date_from"]]
+        if filters.get("start_date") and "Date" in df.columns:
+            df = df[df["Date"] >= filters["start_date"]]
 
-        if filters.get("date_to") and "Date" in df.columns:
-            df = df[df["Date"] <= filters["date_to"]]
+        if filters.get("end_date") and "Date" in df.columns:
+            df = df[df["Date"] <= filters["end_date"]]
 
         if filters.get("campaign_type") and "Campaign type" in df.columns:
             df = df[df["Campaign type"] == filters["campaign_type"]]
@@ -761,6 +763,7 @@ class AnalyticsService:
         return df
 
     def compute_metrics(
+    self,
     df: pd.DataFrame,
     metrics: list[str],
     ) -> dict[str, float]:
@@ -771,15 +774,20 @@ class AnalyticsService:
             if not config:
                 raise ValueError(f"Unsupported metric: {metric}")
 
-            values = {}
-            for col, agg in config["aggregate"].items():
-                if col not in df.columns:
-                    raise ValueError(f"Missing column '{col}' for metric '{metric}'")
+            required_cols = config.get("requires")
+            if not required_cols:
+                raise ValueError(f"Metric '{metric}' is missing 'requires' definition")
 
-                if agg == "sum":
-                    values[col] = df[col].sum()
-                elif agg == "mean":
-                    values[col] = df[col].mean()
+            values = {}
+
+            for col in required_cols:
+                if col not in df.columns:
+                    raise ValueError(
+                        f"Missing column '{col}' required for metric '{metric}'"
+                    )
+
+                # default aggregation strategy → SUM
+                values[col] = df[col].sum()
 
             results[metric] = config["func"](**values)
 
