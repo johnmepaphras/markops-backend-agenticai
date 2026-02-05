@@ -4,11 +4,12 @@ import uuid
 from datetime import date, datetime
 from typing import TYPE_CHECKING
 
-from sqlalchemy import JSON, Column, Date, DateTime, Float, ForeignKey, Integer, String, Text
+from sqlalchemy import ARRAY, JSON, Column, Date, DateTime, Float, ForeignKey, Integer, String, Text, func
 from sqlalchemy.dialects.postgresql import JSONB, UUID
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.database import Base
+from app.auth.models import User
 
 if TYPE_CHECKING:
     from app.auth.models import User
@@ -113,3 +114,30 @@ class ReportUpload(Base):
     filename = Column(String)
     row_data = Column(JSON)      # stores entire row as JSON
     uploaded_at = Column(DateTime, default=datetime.utcnow)
+
+class AnalyticsRequest(Base):
+    __tablename__ = "analytics_requests"
+
+    id = Column(UUID(as_uuid=True), primary_key=True)
+    source_type = Column(String, nullable=False)
+    source_id = Column(Integer, nullable=True)  # file_id
+    account_id = Column(String, nullable=True)  # GA / FB
+    metrics = Column(ARRAY(String), nullable=False)
+    filters = Column(JSON)
+    status = Column(String, default="PENDING")
+    error_message = Column(Text)
+    created_at = Column(DateTime, default=func.now())
+    completed_at = Column(DateTime)
+
+
+class AnalyticsResult(Base):
+    __tablename__ = "analytics_results"
+
+    id = Column(UUID(as_uuid=True), primary_key=True)
+    analytics_request_id = Column(
+        UUID(as_uuid=True),
+        ForeignKey("analytics_requests.id", ondelete="CASCADE"),
+    )
+    metric_name = Column(String, nullable=False)
+    metric_value = Column(Float)
+    computed_at = Column(DateTime, default=func.now())

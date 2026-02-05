@@ -3,6 +3,7 @@
 import os
 from datetime import date, timedelta
 from typing import Annotated
+from uuid import UUID
 
 from fastapi import APIRouter, Depends, File, HTTPException, Query, UploadFile
 import pandas as pd
@@ -10,6 +11,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.analytics.models import ReportUpload
 from app.analytics.schemas import (
+    AnalyticsComputeRequest,
     CampaignPerformance,
     DashboardMetrics,
     PlatformPerformance,
@@ -19,6 +21,7 @@ from app.analytics.service import AnalyticsService
 from app.auth.permissions import require_role
 from app.database import get_db
 from app.dependencies import DBSession
+from app.tasks.sync_tasks import run_analytics_task
 
 router = APIRouter(prefix="/analytics", tags=["analytics"])
 
@@ -118,17 +121,26 @@ async def get_platform_performance(
         
     return await service.get_platform_performance(start_date, end_date)
 
-UPLOAD_DIR = "app/uploads"
-os.makedirs(UPLOAD_DIR, exist_ok=True)
+# UPLOAD_DIR = "app/uploads"
+# os.makedirs(UPLOAD_DIR, exist_ok=True)
+
+# @router.post("/upload")
+# async def upload_report(
+#     file: UploadFile = File(...),
+#     service: AnalyticsService = Depends(get_analytics_service)
+# ):
+#     return await service.ingest_excel_report(
+#         file=file,
+#         upload_path=UPLOAD_DIR,
+#     )
 
 @router.post("/upload")
 async def upload_report(
     file: UploadFile = File(...),
-    service: AnalyticsService = Depends(get_analytics_service)
+    service: AnalyticsService = Depends(get_analytics_service),
 ):
-    return await service.ingest_excel_report(
+    return await service.upload_excel_report(
         file=file,
-        upload_path=UPLOAD_DIR,
     )
 
 @router.get("/reports")
@@ -151,3 +163,28 @@ async def delete_report(
     service: AnalyticsService = Depends(get_analytics_service)
 ):
     return await service.delete_report(report_id)
+
+@router.post("/compute")
+async def compute_analytics(
+    payload: AnalyticsComputeRequest,
+    service: AnalyticsService = Depends(get_analytics_service),
+):
+    request_id = await service.create_analytics_request(payload)
+    print(request_id)
+
+    # 🔥 Send to Celery
+    run_analytics_task.delay(request_id)
+    print(1)
+
+    return {
+        "analytics_request_id": request_id,
+        "status": "PENDING",
+    }
+
+@router.get("/data/{request_id}")
+async def get_analytics(
+    request_id: UUID,
+    service: AnalyticsService = Depends(get_analytics_service),
+):
+    return await service.get_analytics_result(request_id)
+

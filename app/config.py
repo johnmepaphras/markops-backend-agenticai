@@ -21,8 +21,8 @@ class Settings(BaseSettings):
     app_name: str = Field(default="MarkOps", alias="APP_NAME")
     app_version: str = Field(default="0.1.0", alias="APP_VERSION")
     debug: bool = Field(default=False, alias="DEBUG")
-    environment: Literal["development", "staging", "production"] = Field(
-        default="development", alias="ENVIRONMENT"
+    environment: Literal["development", "dev", "staging", "production", "prod"] = Field(
+        default="dev", alias="ENVIRONMENT"
     )
 
     # Server

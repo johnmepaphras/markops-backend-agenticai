@@ -1,8 +1,9 @@
 """Service for analytics data aggregation and processing."""
 
 import os
-from datetime import date, timedelta
+from datetime import date, datetime, timedelta
 from typing import Any
+import uuid
 import warnings
 
 from fastapi import HTTPException, UploadFile
@@ -10,8 +11,10 @@ import pandas as pd
 import polars as pl
 from sqlalchemy import delete, insert, select
 from sqlalchemy.ext.asyncio import AsyncSession
+from uuid import UUID
 
-from app.analytics.models import ReportUpload
+from app.analytics.metric_registry import METRIC_REGISTRY
+from app.analytics.models import AnalyticsRequest, AnalyticsResult, ReportUpload
 from app.analytics.processors.metrics import MetricsCalculator
 from app.analytics.schemas import (
     CampaignPerformance,
@@ -26,6 +29,7 @@ from app.integrations.facebook_ads.client import FacebookAdsClient
 from app.integrations.google_ads.client import GoogleAdsClient
 from app.integrations.semrush.client import SEMrushClient
 from app.logging_config import get_logger
+from app.utils.blob_storage import upload_file_to_blob
 
 logger = get_logger(__name__)
 
@@ -461,11 +465,56 @@ class AnalyticsService:
         return cleaned_metrics
 
     #file
-    async def ingest_excel_report(
+    #store file data directly in db
+    # async def ingest_excel_report(
+    #         self,
+    #         file: UploadFile,
+    #         upload_path: str,
+    #     ) -> dict:
+
+    #         if not file.filename.endswith((".xls", ".xlsx")):
+    #             raise HTTPException(status_code=400, detail="Invalid file type")
+            
+    #         warnings.filterwarnings(
+    #             "ignore",
+    #             message="Workbook contains no default style*",
+    #         )
+
+    #         file_path = f"{upload_path}/{file.filename}"
+    #         contents = await file.read()
+    #         with open(file_path, "wb") as f:
+    #             f.write(contents)
+
+    #         df = pd.read_excel(file_path)
+
+    #         # report_type = AnalyticsService._detect_report_type(df)
+
+    #         # if report_type == "campaign_report":
+    #         AnalyticsService._validate_campaign_report(df)
+
+    #         records = AnalyticsService._prepare_rows(
+    #             df=df,
+    #             report_type="campaign_report",
+    #             filename=file.filename,
+    #         )
+
+    #         await self.session.execute(insert(ReportUpload), records)
+    #         await self.session.commit()
+
+    #         return {
+    #             "report_type": "campaign_report",
+    #             "rows_ingested": len(records),
+    #         }
+
+    #store file in blob storage and store meta data in db
+    async def upload_excel_report(
             self,
             file: UploadFile,
-            upload_path: str,
         ) -> dict:
+            print('here')
+            
+            #need to fetch this from router
+            client_id = 'test-874e6650989r87rr'
 
             if not file.filename.endswith((".xls", ".xlsx")):
                 raise HTTPException(status_code=400, detail="Invalid file type")
@@ -475,30 +524,44 @@ class AnalyticsService:
                 message="Workbook contains no default style*",
             )
 
-            file_path = f"{upload_path}/{file.filename}"
+            temp_dir = "/tmp/uploads"
+            os.makedirs(temp_dir, exist_ok=True)
+
+            local_file_path = os.path.join(temp_dir, file.filename)
+
             contents = await file.read()
-            with open(file_path, "wb") as f:
+            with open(local_file_path, "wb") as f:
                 f.write(contents)
 
-            df = pd.read_excel(file_path)
+            df = pd.read_excel(local_file_path)
 
-            # report_type = AnalyticsService._detect_report_type(df)
-
-            # if report_type == "campaign_report":
             AnalyticsService._validate_campaign_report(df)
 
-            records = AnalyticsService._prepare_rows(
-                df=df,
-                report_type="campaign_report",
-                filename=file.filename,
+            blob_url = upload_file_to_blob(
+                local_file_path=local_file_path,
+                clientId=client_id,
             )
 
-            await self.session.execute(insert(ReportUpload), records)
+            record = {
+                "report_type": "campaign_report",
+                "filename": file.filename,
+                "row_data": {
+                    "filename": file.filename,
+                    "blob_url": blob_url,
+                    "campaign_type": "campaign_report",
+                    "client_id": client_id,
+                    "size": file.size,
+                },
+            }
+
+            await self.session.execute(
+                insert(ReportUpload).values(record)
+            )
             await self.session.commit()
 
             return {
                 "report_type": "campaign_report",
-                "rows_ingested": len(records),
+                "blob_url": blob_url,
             }
 
     async def get_reports(self, report_type: str | None = None):
@@ -569,3 +632,165 @@ class AnalyticsService:
             }
             for row in df.to_dict(orient="records")
         ]
+    
+    async def create_analytics_request(self, payload):
+        request = AnalyticsRequest(
+            id=uuid.uuid4(),
+            source_type=payload.source_type,
+            source_id=payload.source_id,
+            # account_id=payload.account_id,
+            metrics=payload.metrics,
+            filters = payload.filters.model_dump(mode="json") if payload.filters else None,
+            status="PENDING",
+        )
+
+        self.session.add(request)
+        await self.session.commit()
+
+        print('here')
+        return request.id
+
+
+    async def get_analytics_result(self, request_id: UUID):
+        request = await self.session.get(AnalyticsRequest, request_id)
+
+        results = await self.session.execute(
+            select(AnalyticsResult)
+            .where(AnalyticsResult.analytics_request_id == request_id)
+        )
+
+        return {
+            "status": request.status,
+            "metrics": [
+                {"name": r.metric_name, "value": r.metric_value}
+                for r in results.scalars()
+            ],
+        }
+    
+    async def store_results(
+    self,
+    request_id: UUID,
+    results: dict[str, float],
+    ):
+        print('here in results')
+        rows = [
+            AnalyticsResult(
+                id=uuid.uuid4(),
+                analytics_request_id=request_id,
+                metric_name=metric,
+                metric_value=value,
+            )
+            for metric, value in results.items()
+        ]
+
+        self.session.add_all(rows)
+        await self.session.commit()
+
+    async def update_status(
+    self,
+    request: AnalyticsRequest,
+    status: str,
+    ):
+        request.status = status
+        if status == "COMPLETED":
+            request.completed_at = datetime.utcnow()
+
+        self.session.add(request)
+        await self.session.commit()
+
+    async def fail_request(
+    self,
+    request_id: UUID,
+    error: str,
+    ):
+        request = await self.session.get(AnalyticsRequest, request_id)
+        request.status = "FAILED"
+        request.error_message = error
+
+        self.session.add(request)
+        await self.session.commit()
+
+    async def get_blob_url_from_db(
+    self,
+    file_id: int,
+    ) -> str:
+        print(5)
+        print(file_id)
+        result = await self.session.execute(
+            select(ReportUpload.row_data)
+            .where(ReportUpload.id == file_id)
+        )
+        row_data = result.scalar_one_or_none()
+        print('blob_url')
+        print(row_data)
+
+        if not row_data:
+            raise ValueError("File not found")
+
+        return row_data["blob_url"]
+    
+    async def get_request(self, request_id: uuid.UUID):
+        print('here fetch request')
+        stmt = select(AnalyticsRequest).where(
+            AnalyticsRequest.id == request_id
+        )
+        result = await self.session.execute(stmt)
+        request = result.scalar_one_or_none()
+        print('here fetch request 1')
+        if not request:
+            raise HTTPException(
+                status_code=404,
+                detail=f"Analytics request {request_id} not found",
+            )
+        print(request)
+
+        return request
+    
+    def apply_filters(self, df: pd.DataFrame, filters: dict | None) -> pd.DataFrame:
+        print('here apply_filters')
+        if not filters:
+            return df
+
+        if filters.get("start_date") and "Date" in df.columns:
+            df = df[df["Date"] >= filters["start_date"]]
+
+        if filters.get("end_date") and "Date" in df.columns:
+            df = df[df["Date"] <= filters["end_date"]]
+
+        if filters.get("campaign_type") and "Campaign type" in df.columns:
+            df = df[df["Campaign type"] == filters["campaign_type"]]
+
+        return df
+
+    def compute_metrics(
+    self,
+    df: pd.DataFrame,
+    metrics: list[str],
+    ) -> dict[str, float]:
+        results = {}
+
+        for metric in metrics:
+            config = METRIC_REGISTRY.get(metric)
+            if not config:
+                raise ValueError(f"Unsupported metric: {metric}")
+
+            required_cols = config.get("requires")
+            if not required_cols:
+                raise ValueError(f"Metric '{metric}' is missing 'requires' definition")
+
+            values = {}
+
+            for col in required_cols:
+                if col not in df.columns:
+                    raise ValueError(
+                        f"Missing column '{col}' required for metric '{metric}'"
+                    )
+
+                # default aggregation strategy → SUM
+                values[col] = df[col].sum()
+
+            results[metric] = config["func"](**values)
+
+        return results
+
+

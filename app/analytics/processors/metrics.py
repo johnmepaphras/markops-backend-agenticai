@@ -37,7 +37,6 @@ class MetricsCalculator:
         Args:
             cost: Total cost
             clicks: Number of clicks
-            
         Returns:
             CPC
         """
