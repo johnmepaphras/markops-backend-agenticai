@@ -1,20 +1,54 @@
+# services:
+#   api:
+#     build:
+#       context: .
+#       dockerfile: Dockerfile
+#     container_name: markops-api
+#     # Supervisor runs everything defined in supervisord.conf
+#     command: supervisord -c /etc/supervisord.conf
+#     ports:
+#       - "3050:3050"
+#       - "5555:5555"
+#     volumes:
+#       - .:/app
+#     env_file:
+#       - .env
+#     healthcheck:
+#       test: ["CMD", "curl", "-f", "http://localhost:3050/health"]
+#       interval: 30s
+#       timeout: 10s
+#       retries: 3
+
 services:
   api:
     build:
       context: .
       dockerfile: Dockerfile
     container_name: markops-api
-    # Supervisor runs everything defined in supervisord.conf
-    command: supervisord -c /etc/supervisord.conf
     ports:
       - "3050:3050"
       - "5555:5555"
-    volumes:
-      - .:/app
     env_file:
       - .env
+    volumes:
+      - .:/app
+    depends_on:
+      - redis
     healthcheck:
       test: ["CMD", "curl", "-f", "http://localhost:3050/health"]
       interval: 30s
       timeout: 10s
       retries: 3
+
+  worker:
+    build:
+      context: .
+      dockerfile: Dockerfile.celery
+    env_file:
+      - .env
+    depends_on:
+      - redis
+
+  redis:
+    image: redis:7-alpine
+
