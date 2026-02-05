@@ -181,3 +181,12 @@ class AssignRolesRequest(BaseModel):
     """Schema for assigning roles to a user."""
 
     role_ids: list[uuid.UUID]
+
+class RegisterUser(BaseModel):
+    """Schema for creating a new client and its user."""
+    name: str = Field(..., min_length=1, max_length=255)
+    slug: str = Field(..., min_length=1, max_length=50)
+    is_active: bool = True
+    email: EmailStr
+    full_name: str = Field(..., min_length=1, max_length=255)
+    password: str = Field(..., min_length=8, max_length=100)

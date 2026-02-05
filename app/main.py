@@ -3,7 +3,7 @@
 from contextlib import asynccontextmanager
 from typing import AsyncGenerator
 
-from fastapi import FastAPI
+from fastapi import APIRouter, FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 from prometheus_client import make_asgi_app
@@ -77,6 +77,8 @@ app = FastAPI(
     lifespan=lifespan,
 )
 
+api_v1_router = APIRouter(prefix="/api/v1")
+
 # Add rate limiting middleware (production)
 if settings.environment == "production":
     app.add_middleware(
@@ -143,12 +145,11 @@ async def root() -> dict[str, str]:
 
 
 # Register routers with API versioning
-app.include_router(auth_router, prefix="/api/v1/auth", tags=["Authentication"])
-app.include_router(auth_router, prefix="/api/v1")
-app.include_router(analytics_router, prefix="/api/v1")
-app.include_router(ai_router, prefix="/api/v1")
+api_v1_router.include_router(auth_router, prefix="/auth", tags=["Authentication"])
+api_v1_router.include_router(analytics_router)
+api_v1_router.include_router(ai_router, prefix="/ai", tags=["AI"])
 # app.include_router(dashboard_router, prefix="/api/v1/dashboard", tags=["Dashboard"])
-
+app.include_router(api_v1_router)
 
 if __name__ == "__main__":
     import uvicorn

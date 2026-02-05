@@ -15,6 +15,7 @@ from app.auth.schemas import (
     ClientCreate,
     ClientUpdate,
     ClientResponse,
+    RegisterUser,
     RoleCreate,
     RoleResponse,
     RoleUpdate,
@@ -31,9 +32,25 @@ router = APIRouter()
 
 
 # Authentication endpoints
-# Authentication endpoints
-# Remove public register endpoint
-# @router.post("/register", response_model=UserResponse, status_code=status.HTTP_201_CREATED)
+@router.post("/register", response_model=UserResponseCreate, status_code=status.HTTP_201_CREATED)
+async def create_client_user(
+    register_data: RegisterUser, db: DBSession
+):
+    """Create a new client (Superadmin only)."""
+    client_data = ClientCreate(
+        name=register_data.name,
+        slug=register_data.slug,
+        is_active=register_data.is_active,
+    )
+    client = await ClientService.create_client(db, client_data)
+    target_client_id = client.id
+    user_data = UserCreate(
+        email=register_data.email,
+        full_name=register_data.full_name,
+        password=register_data.password,
+    )
+    user = await AuthService.register_user(db, user_data, target_client_id)
+    return user
 
 @router.post("/login", response_model=Token)
 async def login(login_data: LoginRequest, db: DBSession) -> Token:
