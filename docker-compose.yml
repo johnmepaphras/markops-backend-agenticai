@@ -31,11 +31,6 @@ services:
       - .env
     volumes:
       - .:/app
-    command: >
-      uv run uvicorn app.main:app
-      --reload
-      --host 0.0.0.0
-      --port 3050
     depends_on:
       - redis
     healthcheck:
@@ -52,12 +47,6 @@ services:
       - .env
     volumes:
       - .:/app
-    command: >
-      uv run celery
-      -A app.tasks.celery_app:celery_app
-      worker
-      --loglevel=info
-      --pool=solo
     depends_on:
       - redis
 
