@@ -92,10 +92,10 @@ def azure_load_parameters():
             f'{environment}-storage-container-name',
             f'{environment}-storage-connection-string',
             f'{environment}-storage-account-name',
+            f'{environment}-storage-account-key',
         ]
-        
+
         get_secrets(parameters)
-        print('here')
     
     except Exception as e:
         logging.error(f"Error loading parameters: %s", e)
