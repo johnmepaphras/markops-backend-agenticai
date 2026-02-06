@@ -1,8 +1,10 @@
 """Authentication API router."""
 
+from typing import Any
 import uuid
 
-from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi import APIRouter, Depends, File, HTTPException, UploadFile, status
+from uuid import UUID
 
 from app.auth.models import User
 from app.auth.permissions import CurrentSuperuser, CurrentUser, get_current_user
@@ -82,8 +84,8 @@ async def refresh_token(refresh_data: RefreshTokenRequest, db: DBSession) -> Tok
     return await AuthService.refresh_access_token(db, refresh_data.refresh_token)
 
 
-@router.get("/me", response_model=UserResponse)
-async def get_current_user_info(current_user: CurrentUser) -> User:
+@router.get("/me", response_model=None, status_code=status.HTTP_200_OK)
+async def get_current_user_info(current_user: CurrentUser):
     """
     Get current user information.
     
@@ -460,3 +462,25 @@ async def create_permission(
         Created permission
     """
     return await PermissionService.create_permission(db, permission_data)
+
+@router.post("/users/{user_id}/profile-image", status_code=status.HTTP_200_OK)
+async def upload_user_profile_image(
+    user_id: UUID,
+    current_user: CurrentUser,
+    db: DBSession,
+    file: UploadFile = File(...),
+):
+    if file.content_type not in {"image/jpeg", "image/png", "image/webp"}:
+        raise HTTPException(
+            status_code=400,
+            detail="Invalid image type",
+        )
+    return await AuthService.upload_user_profile(db, user_id, file) 
+
+@router.get("/users/{user_id}/profile", status_code=status.HTTP_200_OK)
+async def get_user_profile(
+    user_id: UUID,
+    current_user: CurrentUser,
+    db: DBSession,
+):
+    return await AuthService.get_user_profile(db, user_id)

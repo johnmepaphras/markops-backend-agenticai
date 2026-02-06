@@ -3,7 +3,7 @@
 import uuid
 from datetime import timedelta
 
-from fastapi import HTTPException, status
+from fastapi import HTTPException, UploadFile, status
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
@@ -28,6 +28,7 @@ from app.auth.schemas import (
     UserUpdate,
 )
 from app.config import get_settings
+from app.utils.blob_storage import generate_view_sas, upload_profile_image
 
 settings = get_settings()
 
@@ -275,6 +276,92 @@ class AuthService:
         await db.refresh(user)
         
         return user
+    
+    @staticmethod
+    async def upload_user_profile(
+        db: AsyncSession, user_id: uuid.UUID, file: UploadFile
+    ) -> User:
+        """
+        Upload/Update user profile.
+        
+        Args:
+            db: Database session
+            user_id: User ID
+            file: profile
+            
+        Returns:
+            string
+            
+        Raises:
+            HTTPException: If user not found
+        """
+        result = await db.execute(select(User).where(User.id == user_id))
+        user = result.scalar_one_or_none()
+        
+        if not user:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail="User not found",
+            )
+        
+        client_id = user.client_id
+
+        blob_url = await upload_profile_image(file, client_id, str(user.id))
+
+        file_metadata = {
+                    "filename": file.filename,
+                    "blob_url": blob_url,
+                    "client_id": client_id,
+                    "size": file.size,
+                    "content_type": file.content_type,
+            }
+        user.profile_file = file_metadata
+        await db.commit()
+        await db.refresh(user)
+
+        return {
+            "message": "Profile image uploaded successfully",
+            "userId": user.id,
+            "blob_url": blob_url,
+        }
+    
+    @staticmethod
+    async def get_user_profile(
+        db: AsyncSession, user_id: uuid.UUID
+    ) -> User:
+        """
+        Upload/Update user profile.
+        
+        Args:
+            db: Database session
+            user_id: User ID
+            file: profile
+            
+        Returns:
+            string
+            
+        Raises:
+            HTTPException: If user not found
+        """
+        result = await db.execute(select(User).where(User.id == user_id))
+        user = result.scalar_one_or_none()
+        
+        if not user:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail="User not found",
+            )
+        profile_file = user.profile_file
+        blob_url = profile_file.get("blob_url")
+        if profile_file and profile_file.get("blob_url"):
+            blob_url = generate_view_sas(profile_file["blob_url"])
+
+        return {
+            "id": user.id,
+            "email": user.email,
+            "full_name": user.full_name,
+            "blob_url": blob_url,
+        }
 
 
 class RoleService:
