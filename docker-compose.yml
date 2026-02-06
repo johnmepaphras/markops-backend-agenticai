@@ -31,8 +31,6 @@ services:
       - .env
     volumes:
       - .:/app
-    depends_on:
-      - redis
     healthcheck:
       test: ["CMD", "curl", "-f", "http://localhost:3060/health"]
       interval: 30s
@@ -47,8 +45,3 @@ services:
       - .env
     volumes:
       - .:/app
-    depends_on:
-      - redis
-
-  redis:
-    image: redis:7-alpine
