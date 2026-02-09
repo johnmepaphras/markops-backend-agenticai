@@ -437,7 +437,7 @@ class AnalyticsService:
                     # Initialize metrics
                     "impressions": 0,
                     "clicks": 0,
-                    "spend": 0.0,
+                    "cost": 0.0,
                     "conversions": 0.0,
                     "revenue": 0.0,
                 }
