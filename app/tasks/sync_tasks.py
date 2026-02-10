@@ -195,10 +195,19 @@ def sync_all_integrations() -> dict:
         logger.error("sync_all_integrations_task_failed", error=str(e))
         raise
 
-@celery_app.task(bind=True, autoretry_for=(Exception,), retry_kwargs={"max_retries": 3, "countdown": 10})
+@celery_app.task(bind=True, name="app.tasks.sync_tasks.srun_analytics_task")
 def run_analytics_task(self, request_id: uuid.UUID):
-    print(2)
-    asyncio.run(_run_analytics(request_id))
+    try:
+        logger.info(f"Starting analytics task for request_id={request_id}")
+        asyncio.run(_run_analytics(request_id))
+        logger.info(f"Analytics task completed for request_id={request_id}")
+
+    except ValueError as e:
+        logger.error(
+            f"Validation error in analytics task {request_id}: {e}",
+            exc_info=True,
+        )
+        raise
 
 async def _run_analytics(request_id: uuid.UUID):
     async with AsyncSessionLocal() as session:
