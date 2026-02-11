@@ -564,6 +564,34 @@ class AnalyticsService:
                 "blob_url": blob_url,
             }
 
+    async def upload_facebook_report(
+            self,
+            blob_url: str,
+            report_type: str
+        ) -> dict:
+            print('here')
+            
+            #need to fetch this from router
+            client_id = 'test-874e6650989r87rr'
+
+            record = {
+                "report_type": report_type,
+                "filename": report_type,
+                "row_data": {
+                    "filename": report_type,
+                    "blob_url": blob_url,
+                    "campaign_type": report_type,
+                    "client_id": client_id,
+                },
+            }
+
+            await self.session.execute(
+                insert(ReportUpload).values(record)
+            )
+            data = await self.session.commit()
+
+            return data
+
     async def get_reports(self, report_type: str | None = None):
         stmt = select(ReportUpload)
 

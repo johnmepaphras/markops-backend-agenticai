@@ -169,6 +169,8 @@ async def compute_analytics(
     payload: AnalyticsComputeRequest,
     service: AnalyticsService = Depends(get_analytics_service),
 ):
+    if (payload.source_type == "file" and not payload.source_id):
+        raise ValueError("source_id is required when source_type='file'")
     request_id = await service.create_analytics_request(payload)
     print(request_id)
 

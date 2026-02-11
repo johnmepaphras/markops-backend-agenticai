@@ -70,7 +70,15 @@ class BaseIntegration(ABC):
         await self.disconnect()
 
     async def connect(self) -> None:
-        """Initialize HTTP client."""
+        """Initialize HTTP client (only if base_url is provided)."""
+        if not self.base_url:
+            # Facebook Ads, SDK-based integrations skip HTTP client
+            logger.info(
+                "integration_http_client_skipped",
+                integration=self.__class__.__name__,
+            )
+            return
+
         if self._client is None:
             self._client = httpx.AsyncClient(
                 base_url=self.base_url,

@@ -1,12 +1,14 @@
 """Celery tasks for data synchronization."""
 
+import os
 import asyncio
 from datetime import datetime, timedelta
 import uuid
-
+import pandas as pd
 from sqlalchemy import UUID
 
 from app.analytics.service import AnalyticsService
+from app.config import get_settings
 from app.database import AsyncSessionLocal
 from app.integrations.facebook_ads.client import FacebookAdsClient
 from app.integrations.google_ads.client import GoogleAdsClient
@@ -16,8 +18,10 @@ from app.logging_config import get_logger
 from app.tasks.analytics_source import FileAnalyticsSource
 from app.tasks.celery_app import celery_app
 from app.analytics.excel_utils import normalize_columns
+from app.utils.blob_storage import upload_file_to_blob
 
 logger = get_logger(__name__)
+settings = get_settings()
 
 
 @celery_app.task(name="app.tasks.sync_tasks.sync_semrush_data")
@@ -219,7 +223,9 @@ async def _run_analytics(request_id: uuid.UUID):
         print(4)
         try:
             source = await resolve_source(request)
+            print(5)
             df = await source.load_dataframe()
+            print(6)
             df = normalize_columns(df)
             print('after normalize column')
             print(df)
@@ -251,8 +257,56 @@ async def resolve_source(request):
             return 'Google Source Implementation Pending'
 
         if request.source_type == "facebook_ads":
-            return 'Facebook Ads Implementation Pending'
+            print(5)
+            print('getting facebook data')
+            df = await fetch_facebook_ads_dataframe(
+                start_date=request.filters["start_date"],
+                end_date=request.filters["end_date"],
+            )
+            print('got fb data')
+            print(df)
+            local_path = save_df_to_excel(df)
+            client_id = 'test-874e6650989r87rr'
+            print('upload file to blob')
+            blob_url = upload_file_to_blob(
+                local_file_path=local_path,
+                clientId=client_id,
+            )
+            print('uploaded file to blob')
+            report = await service.upload_facebook_report(
+                blob_url=blob_url,
+                report_type="facebook_ads",
+            )
+            print('uploaded data to db')
+            request.source_id = report.id
+            await session.commit()
+            print('attached id to db')
+            return df
 
         raise ValueError("Unsupported source type")
 
+async def fetch_facebook_ads_dataframe(
+    start_date: str,
+    end_date: str,
+) -> pd.DataFrame:
 
+    print('sent request to facebook')
+    print(start_date)
+    print(end_date)
+    async with FacebookAdsClient() as client:
+        rows = await client.fetch_insights_df(
+            account_id=settings.facebook_app_id,
+            date_from=start_date,
+            date_to=end_date,
+        )
+
+    return pd.DataFrame(rows)
+
+def save_df_to_excel(df: pd.DataFrame) -> str:
+    temp_dir = "/tmp/facebook"
+    os.makedirs(temp_dir, exist_ok=True)
+
+    path = f"{temp_dir}/facebook_ads.xlsx"
+    df.to_excel(path, index=False)
+
+    return path

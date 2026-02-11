@@ -2,7 +2,7 @@
 
 from datetime import datetime, timedelta
 from typing import Any
-
+import pandas as pd
 from facebook_business.adobjects.adaccount import AdAccount
 from facebook_business.adobjects.campaign import Campaign
 from facebook_business.adobjects.adset import AdSet
@@ -245,3 +245,31 @@ class FacebookAdsClient(BaseIntegration):
         except Exception as e:
             logger.error("facebook_ads_sync_failed", account_id=account_id, error=str(e))
             raise
+
+    async def fetch_insights_df(
+    self,
+    account_id: str,
+    date_from: str,
+    date_to: str,
+    level: str = "campaign",
+    ) -> pd.DataFrame:
+        await self.authenticate()
+
+        account = AdAccount(f"act_{account_id}")
+
+        insights = await self.get_insights(
+            account=account,
+            date_from=date_from,
+            date_to=date_to,
+            level=level,
+        )
+
+        if not insights:
+            return pd.DataFrame()
+
+        df = pd.DataFrame(insights)
+
+        # Normalize column names early
+        df.columns = [c.lower() for c in df.columns]
+
+        return df
