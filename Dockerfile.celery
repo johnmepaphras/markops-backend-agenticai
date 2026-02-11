@@ -21,4 +21,4 @@ ENV PATH="/app/.venv/bin:$PATH" \
 COPY . .
 
 # Default command: Celery worker
-CMD ["uv", "run", "celery", "-A", "app.tasks.celery_app.celery_app", "worker", "--pool=solo", "--loglevel=info"]
+CMD ["uv", "run", "celery", "-A", "app.tasks.celery_app.celery_app", "worker", "--loglevel=info"]
