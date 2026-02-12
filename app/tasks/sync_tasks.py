@@ -222,12 +222,11 @@ async def _run_analytics(request_id: uuid.UUID):
         await service.update_status(request, "RUNNING")
         print(4)
         try:
-            source = await resolve_source(request)
+            df = await resolve_source(request)
             print(5)
-            df = await source.load_dataframe()
-            print(6)
             df = normalize_columns(df)
             print('after normalize column')
+            print(6)
             print(df)
             print(request.filters)
             df = service.apply_filters(df, request.filters)
@@ -251,10 +250,36 @@ async def resolve_source(request):
         if request.source_type == "file":
             blob_url = await service.get_blob_url_from_db(request.source_id)
             print(blob_url)
-            return FileAnalyticsSource(blob_url)
+            source = FileAnalyticsSource(blob_url)
+            return await source.load_dataframe()
 
         if request.source_type == "google_analytics":
-            return 'Google Source Implementation Pending'
+            print(5)
+            print('getting google data')
+            df = await fetch_google_ads_dataframe(
+                start_date=request.filters["start_date"],
+                end_date=request.filters["end_date"],
+            )
+            print('got google data')
+            print(df)
+            local_path = save_df_to_excel(df)
+            client_id = 'test-874e6650989r87rr'
+            print('upload file to blob')
+            blob_url = upload_file_to_blob(
+                local_file_path=local_path,
+                clientId=client_id,
+            )
+            print('uploaded file to blob')
+            report = await service.upload_facebook_report(
+                blob_url=blob_url,
+                report_type="google_analytics",
+            )
+            print('uploaded data to db')
+            print(report)
+            request.source_id = report.id
+            await session.commit()
+            print('attached id to db')
+            return df
 
         if request.source_type == "facebook_ads":
             print(5)
@@ -299,6 +324,19 @@ async def fetch_facebook_ads_dataframe(
             date_from=start_date,
             date_to=end_date,
         )
+
+    return pd.DataFrame(rows)
+
+async def fetch_google_ads_dataframe(
+    start_date: str,
+    end_date: str,
+) -> pd.DataFrame:
+
+    print('sent request to google')
+    print(start_date)
+    print(end_date)
+    async with GoogleAdsClient() as client:
+        rows = await client.sync(date_from=start_date, date_to=end_date)
 
     return pd.DataFrame(rows)
 

@@ -3,12 +3,14 @@ import re
 
 EXCEL_COLUMN_MAP = {
     "cost": "cost",
+    "cost_micros": "cost",
     "impr": "impressions",
     "impressions": "impressions",
     "clicks": "clicks",
     "conversions": "conversions",
     "ctr": "ctr",
     "avg cpc": "cpc",
+    "average_cpc": "cpc",
     "conv rate": "conversion_rate",
     "cost / conv": "cac",
     "revenue": "revenue",

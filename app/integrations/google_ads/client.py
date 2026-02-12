@@ -294,6 +294,7 @@ class GoogleAdsClient(BaseIntegration):
                 keywords_count=len(keywords),
                 metrics_count=len(metrics),
             )
+            return metrics
 
         except Exception as e:
             logger.error("google_ads_sync_failed", customer_id=self.customer_id, error=str(e))

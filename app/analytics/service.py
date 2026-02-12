@@ -585,12 +585,13 @@ class AnalyticsService:
                 },
             }
 
-            await self.session.execute(
-                insert(ReportUpload).values(record)
-            )
-            data = await self.session.commit()
+            report = ReportUpload(**record)
 
-            return data
+            self.session.add(report)
+            await self.session.commit()
+            await self.session.refresh(report)
+
+            return report
 
     async def get_reports(self, report_type: str | None = None):
         stmt = select(ReportUpload)
