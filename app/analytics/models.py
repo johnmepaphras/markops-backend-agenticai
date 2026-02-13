@@ -154,3 +154,21 @@ class AnalyticsGraph(Base):
     metric_name = Column(String, nullable=False)
     graph_data = Column(JSONB, nullable=False)
     created_at = Column(DateTime, default=func.now())
+
+class CampaignAnalytics(Base):
+    __tablename__ = "campaign_analytics"
+
+    id = Column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+
+    analytics_request_id = Column(
+        UUID(as_uuid=True),
+        ForeignKey("analytics_requests.id", ondelete="CASCADE"),
+    )
+    client_id = Column(String, nullable=False)
+    campaign_id = Column(String, nullable=False)
+    campaign_name = Column(String, nullable=True)
+    metrics = Column(JSONB, nullable=True)
+    graphs = Column(JSONB, nullable=True)
+    filters = Column(JSONB, nullable=True)
+    file_info = Column(JSONB, nullable=True)
+    created_at = Column(DateTime, default=func.now())

@@ -74,15 +74,15 @@ async def get_trend_data(
     return await service.get_trend_data(start_date, end_date, interval)
 
 
-@router.get("/campaigns", response_model=list[CampaignPerformance])
+@router.get("/campaigns", response_model=None)
 async def get_campaign_performance(
-    start_date: date | None = None,
-    end_date: date | None = None,
-    sort_by: str = Query("spend", description="Metric to sort by"),
-    order: str = Query("desc", pattern="^(asc|desc)$", description="Sort order"),
-    limit: int | None = Query(None, ge=1, description="Limit number of results"),
-    campaign_ids: list[str] | None = Query(None, description="Filter by campaign IDs"),
-    sources: list[str] | None = Query(None, description="Filter by sources"),
+    # start_date: date | None = None,
+    # end_date: date | None = None,
+    # sort_by: str = Query("spend", description="Metric to sort by"),
+    # order: str = Query("desc", pattern="^(asc|desc)$", description="Sort order"),
+    # limit: int | None = Query(None, ge=1, description="Limit number of results"),
+    # campaign_ids: list[str] | None = Query(None, description="Filter by campaign IDs"),
+    # sources: list[str] | None = Query(None, description="Filter by sources"),
     service: AnalyticsService = Depends(get_analytics_service),
     _: dict = Depends(require_role("analyst")),
 ) -> list[CampaignPerformance]:
@@ -91,15 +91,12 @@ async def get_campaign_performance(
     
     If dates are not provided, defaults to last 30 days.
     """
-    if not end_date:
-        end_date = date.today()
-    if not start_date:
-        start_date = end_date - timedelta(days=30)
+    # if not end_date:
+    #     end_date = date.today()
+    # if not start_date:
+    #     start_date = end_date - timedelta(days=30)
         
-    return await service.get_campaign_performance(
-        start_date, end_date, sort_by=sort_by, order=order, limit=limit,
-        campaign_ids=campaign_ids, sources=sources
-    )
+    return await service.get_campaign_list()
 
 
 @router.get("/platforms", response_model=list[PlatformPerformance])

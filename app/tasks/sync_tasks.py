@@ -228,19 +228,13 @@ async def _run_analytics(request_id: uuid.UUID):
             df = normalize_columns(df)
             print('after normalize column')
             print(6)
-            print(df)
-            print(request.filters)
             df = service.apply_filters(df, request.filters)
-            print(df)
             results = service.compute_metrics(df, request.metrics)
             print('results')
-            print(results)
             graphs = service.generate_graphs(df, request.metrics)
             print('graphs')
-            print(graphs)
             summary_metrics = MetricsCalculator.calculate_summary_metrics(df)
             print('summary_metrics')
-            print(summary_metrics)
 
             await service.store_results(request.id, results)
             print('stored results')
@@ -248,6 +242,8 @@ async def _run_analytics(request_id: uuid.UUID):
             print('stored graphs')
             await service.store_results(request.id, summary_metrics)
             print('stored summary_metrics')
+            print('Campaign Level Data Analytics')
+            await service.process_and_store_campaigns(df, request)
             await service.update_status(request, "COMPLETED")
 
         except Exception as e:
@@ -273,8 +269,7 @@ async def resolve_source(request):
                 end_date=request.filters["end_date"],
             )
             print('got google data')
-            print(df)
-            local_path = save_df_to_excel(df)
+            local_path = save_df_to_excel(df, 'google_analytics')
             client_id = 'test-874e6650989r87rr'
             print('upload file to blob')
             blob_url = upload_file_to_blob(
@@ -287,7 +282,6 @@ async def resolve_source(request):
                 report_type="google_analytics",
             )
             print('uploaded data to db')
-            print(report)
             request.source_id = report.id
             await session.commit()
             print('attached id to db')
@@ -302,7 +296,7 @@ async def resolve_source(request):
             )
             print('got fb data')
             print(df)
-            local_path = save_df_to_excel(df)
+            local_path = save_df_to_excel(df, 'facebook_ads')
             client_id = 'test-874e6650989r87rr'
             print('upload file to blob')
             blob_url = upload_file_to_blob(
@@ -345,18 +339,16 @@ async def fetch_google_ads_dataframe(
 ) -> pd.DataFrame:
 
     print('sent request to google')
-    print(start_date)
-    print(end_date)
     async with GoogleAdsClient() as client:
         rows = await client.sync(date_from=start_date, date_to=end_date)
 
     return pd.DataFrame(rows)
 
-def save_df_to_excel(df: pd.DataFrame) -> str:
-    temp_dir = "/tmp/facebook"
+def save_df_to_excel(df: pd.DataFrame, source_type: str) -> str:
+    temp_dir = f"/tmp/{source_type}"
     os.makedirs(temp_dir, exist_ok=True)
 
-    path = f"{temp_dir}/facebook_ads.xlsx"
+    path = f"{temp_dir}.xlsx"
     df.to_excel(path, index=False)
 
     return path

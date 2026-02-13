@@ -15,7 +15,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from uuid import UUID
 
 from app.analytics.metric_registry import METRIC_REGISTRY
-from app.analytics.models import AnalyticsGraph, AnalyticsRequest, AnalyticsResult, ReportUpload
+from app.analytics.models import AnalyticsGraph, AnalyticsRequest, AnalyticsResult, CampaignAnalytics, ReportUpload
 from app.analytics.processors.metrics import MetricsCalculator
 from app.analytics.schemas import (
     CampaignPerformance,
@@ -924,4 +924,152 @@ class AnalyticsService:
 
         return graphs
 
+    async def process_and_store_campaigns(
+    self,
+    df: pl.DataFrame,
+    request,
+    ):
+        """
+        Process all unique campaigns and store their
+        metrics, graphs, filters and blob file info.
+        """
+
+        if df is None or len(df) == 0:
+            return
+
+        if "campaign_id" not in df.columns:
+            return
+
+        if not isinstance(df, pl.DataFrame):
+            df = pl.from_pandas(df)
+
+        unique_campaigns = df.select("campaign_id").unique().to_series().to_list()
+
+        for campaign_id in unique_campaigns:
+
+            campaign_df = df.filter(pl.col("campaign_id") == campaign_id)
+
+            names = (
+                campaign_df["campaign_name"]
+                .drop_nulls()
+                .unique()
+                .to_list()
+                if "campaign_name" in campaign_df.columns
+                else None
+            )
+            campaign_name = names[0] if names else None
+
+            summary_metrics = MetricsCalculator.calculate_summary_metrics(campaign_df)
+
+            graphs = AnalyticsService.generate_campaign_graphs(campaign_df)
+
+            file_name = f"{request.source_type}{campaign_id}"
+
+            local_file_path = AnalyticsService.save_campaign_df_to_excel(campaign_df, file_name)
+
+            clientId = 'test-874e6650989r87rr'
+            blob_url = upload_file_to_blob(
+                local_file_path=local_file_path,
+                clientId=clientId,
+            )
+
+            file_info = {
+                "filename": local_file_path,
+                "blob_url": blob_url,
+                "row_count": len(campaign_df),
+            }
+
+            
+            campaign_record = CampaignAnalytics(
+                id=uuid.uuid4(),
+                analytics_request_id=request.id,
+                client_id = clientId,
+                campaign_id=str(campaign_id),
+                campaign_name=campaign_name,
+                metrics=summary_metrics,
+                graphs=graphs,
+                filters=request.filters or {},
+                file_info=file_info,
+            )
+
+            self.session.add(campaign_record)
+
+        await self.session.commit()
+
+    @staticmethod
+    def save_campaign_df_to_excel(df, source_type: str) -> str:
+        temp_dir = f"/tmp/{source_type}"
+        os.makedirs(temp_dir, exist_ok=True)
+
+        path = f"{temp_dir}.xlsx"
+        if isinstance(df, pl.DataFrame):
+            df = df.to_pandas()
+        df.to_excel(path, index=False)
+
+        return path
+
+    @staticmethod
+    def generate_campaign_graphs(df: pl.DataFrame):
+
+        graphs = []
+
+        numeric_cols = [
+            col for col in df.columns
+            if df[col].dtype in [pl.Float64, pl.Int64]
+        ]
+
+        for col in numeric_cols:
+
+            # Histogram
+            values = df[col].drop_nulls().to_list()
+
+            if len(values) > 0:
+                import numpy as np
+                counts, bins = np.histogram(values, bins=10)
+
+                graphs.append({
+                    "type": "histogram",
+                    "metric": col,
+                    "bins": bins[:-1].tolist(),
+                    "counts": counts.tolist(),
+                })
+
+            # Line graph (if date present)
+            if "date" in df.columns:
+
+                grouped = (
+                    df.group_by("date")
+                    .agg(pl.col(col).sum())
+                    .sort("date")
+                )
+
+                graphs.append({
+                    "type": "line",
+                    "metric": col,
+                    "x": grouped["date"].cast(pl.Utf8).to_list(),
+                    "y": grouped[col].to_list(),
+                })
+
+        return graphs
+
+    async def get_campaign_list(self):
+
+        stmt = select(
+            CampaignAnalytics.campaign_id,
+            CampaignAnalytics.campaign_name,
+            CampaignAnalytics.filters
+        )
+
+        result = await self.session.execute(stmt)
+
+        campaigns = [
+            {
+                "campaign_id": row.campaign_id,
+                "campaign_name": row.campaign_name,
+                "filters": row.filters,
+            }
+            for row in result.all()
+        ]
+
+        return campaigns
 
