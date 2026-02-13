@@ -141,3 +141,16 @@ class AnalyticsResult(Base):
     metric_name = Column(String, nullable=False)
     metric_value = Column(Float)
     computed_at = Column(DateTime, default=func.now())
+
+class AnalyticsGraph(Base):
+    __tablename__ = "analytics_graphs"
+
+    id = Column(UUID(as_uuid=True), primary_key=True)
+    analytics_request_id = Column(
+        UUID(as_uuid=True),
+        ForeignKey("analytics_requests.id", ondelete="CASCADE"),
+    )
+    graph_type = Column(String, nullable=False)
+    metric_name = Column(String, nullable=False)
+    graph_data = Column(JSONB, nullable=False)
+    created_at = Column(DateTime, default=func.now())

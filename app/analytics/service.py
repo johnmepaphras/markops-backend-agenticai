@@ -7,6 +7,7 @@ import uuid
 import warnings
 
 from fastapi import HTTPException, UploadFile
+import numpy as np
 import pandas as pd
 import polars as pl
 from sqlalchemy import delete, insert, select
@@ -14,7 +15,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from uuid import UUID
 
 from app.analytics.metric_registry import METRIC_REGISTRY
-from app.analytics.models import AnalyticsRequest, AnalyticsResult, ReportUpload
+from app.analytics.models import AnalyticsGraph, AnalyticsRequest, AnalyticsResult, ReportUpload
 from app.analytics.processors.metrics import MetricsCalculator
 from app.analytics.schemas import (
     CampaignPerformance,
@@ -683,17 +684,50 @@ class AnalyticsService:
     async def get_analytics_result(self, request_id: UUID):
         request = await self.session.get(AnalyticsRequest, request_id)
 
-        results = await self.session.execute(
+        if not request:
+            return {
+                "status": "NOT_FOUND",
+                "source": "",
+                "filters": {},
+                "metrics": [],
+                "graphs": [],
+            }
+
+        metrics_result = await self.session.execute(
             select(AnalyticsResult)
             .where(AnalyticsResult.analytics_request_id == request_id)
         )
 
+        metrics = [
+            {
+                "name": r.metric_name,
+                "value": r.metric_value,
+            }
+            for r in metrics_result.scalars().all()
+        ] if metrics_result else []
+
+        graphs_result = await self.session.execute(
+            select(AnalyticsGraph)
+            .where(AnalyticsGraph.analytics_request_id == request_id)
+        )
+
+        graphs = [
+            {
+                "type": g.graph_type,
+                "metric": g.metric_name,
+                "data": g.graph_data,
+            }
+            for g in graphs_result.scalars().all()
+        ] if graphs_result else []
+
+        filters_data = getattr(request, "filters", {}) or {}
+
         return {
-            "status": request.status,
-            "metrics": [
-                {"name": r.metric_name, "value": r.metric_value}
-                for r in results.scalars()
-            ],
+            "status": request.status or "PENDING",
+            "filters": filters_data,
+            "source": request.source_type or "",
+            "metrics": metrics or [],
+            "graphs": graphs or [],
         }
     
     async def store_results(
@@ -821,5 +855,73 @@ class AnalyticsService:
             results[metric] = config["func"](**values)
 
         return results
+    
+    def calculate_histogram(self, df, column_name: str, bins: int = 10):
+
+        values = df[column_name].dropna().astype(float)
+
+        counts, bin_edges = np.histogram(values, bins=bins)
+
+        return {
+            "type": "histogram",
+            "metric": column_name,
+            "bins": bin_edges[:-1].tolist(),
+            "counts": counts.tolist(),
+        }
+    
+    def calculate_line_graph(self, df, date_column: str, metric_column: str):
+
+        df[date_column] = pd.to_datetime(df[date_column])
+
+        grouped = (
+            df.groupby(date_column)[metric_column]
+            .sum()
+            .reset_index()
+            .sort_values(date_column)
+        )
+
+        return {
+            "type": "line",
+            "metric": metric_column,
+            "x": grouped[date_column].dt.strftime("%Y-%m-%d").tolist(),
+            "y": grouped[metric_column].tolist(),
+        }
+    
+    async def store_graphs(self, request_id, graphs: list[dict]):
+
+        for graph in graphs:
+
+            graph_record = AnalyticsGraph(
+                id=uuid.uuid4(),
+                analytics_request_id=request_id,
+                graph_type=graph["type"],
+                metric_name=graph["metric"],
+                graph_data=graph,
+            )
+
+            self.session.add(graph_record)
+
+        await self.session.commit()
+
+    def generate_graphs(self, df, metrics):
+
+        graphs = []
+
+        for metric in metrics:
+
+            if metric in df.columns:
+
+                # Histogram
+                graphs.append(
+                    self.calculate_histogram(df, metric)
+                )
+
+                # Line graph (if date column exists)
+                if "date" in df.columns:
+                    graphs.append(
+                        self.calculate_line_graph(df, "date", metric)
+                    )
+
+        return graphs
 
 

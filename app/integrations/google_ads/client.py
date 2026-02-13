@@ -246,10 +246,10 @@ class GoogleAdsClient(BaseIntegration):
                     "date": row.segments.date,
                     "impressions": row.metrics.impressions,
                     "clicks": row.metrics.clicks,
-                    "cost_micros": row.metrics.cost_micros,
+                    "cost": row.metrics.cost_micros,
                     "conversions": row.metrics.conversions,
                     "conversions_value": row.metrics.conversions_value,
-                    "average_cpc": row.metrics.average_cpc,
+                    "cpc": row.metrics.average_cpc,
                     "ctr": row.metrics.ctr,
                 })
             

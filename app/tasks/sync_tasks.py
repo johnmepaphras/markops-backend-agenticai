@@ -7,6 +7,7 @@ import uuid
 import pandas as pd
 from sqlalchemy import UUID
 
+from app.analytics.processors.metrics import MetricsCalculator
 from app.analytics.service import AnalyticsService
 from app.config import get_settings
 from app.database import AsyncSessionLocal
@@ -199,7 +200,7 @@ def sync_all_integrations() -> dict:
         logger.error("sync_all_integrations_task_failed", error=str(e))
         raise
 
-@celery_app.task(bind=True, name="app.tasks.sync_tasks.srun_analytics_task")
+@celery_app.task(bind=True, name="app.tasks.sync_tasks.run_analytics_task")
 def run_analytics_task(self, request_id: uuid.UUID):
     try:
         logger.info(f"Starting analytics task for request_id={request_id}")
@@ -234,8 +235,19 @@ async def _run_analytics(request_id: uuid.UUID):
             results = service.compute_metrics(df, request.metrics)
             print('results')
             print(results)
+            graphs = service.generate_graphs(df, request.metrics)
+            print('graphs')
+            print(graphs)
+            summary_metrics = MetricsCalculator.calculate_summary_metrics(df)
+            print('summary_metrics')
+            print(summary_metrics)
 
             await service.store_results(request.id, results)
+            print('stored results')
+            await service.store_graphs(request.id, graphs)
+            print('stored graphs')
+            await service.store_results(request.id, summary_metrics)
+            print('stored summary_metrics')
             await service.update_status(request, "COMPLETED")
 
         except Exception as e:
