@@ -246,10 +246,10 @@ class GoogleAdsClient(BaseIntegration):
                     "date": row.segments.date,
                     "impressions": row.metrics.impressions,
                     "clicks": row.metrics.clicks,
-                    "cost_micros": row.metrics.cost_micros,
+                    "cost": row.metrics.cost_micros,
                     "conversions": row.metrics.conversions,
                     "conversions_value": row.metrics.conversions_value,
-                    "average_cpc": row.metrics.average_cpc,
+                    "cpc": row.metrics.average_cpc,
                     "ctr": row.metrics.ctr,
                 })
             
@@ -294,6 +294,7 @@ class GoogleAdsClient(BaseIntegration):
                 keywords_count=len(keywords),
                 metrics_count=len(metrics),
             )
+            return metrics
 
         except Exception as e:
             logger.error("google_ads_sync_failed", customer_id=self.customer_id, error=str(e))

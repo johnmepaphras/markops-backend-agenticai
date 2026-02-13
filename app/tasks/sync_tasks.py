@@ -1,12 +1,15 @@
 """Celery tasks for data synchronization."""
 
+import os
 import asyncio
 from datetime import datetime, timedelta
 import uuid
-
+import pandas as pd
 from sqlalchemy import UUID
 
+from app.analytics.processors.metrics import MetricsCalculator
 from app.analytics.service import AnalyticsService
+from app.config import get_settings
 from app.database import AsyncSessionLocal
 from app.integrations.facebook_ads.client import FacebookAdsClient
 from app.integrations.google_ads.client import GoogleAdsClient
@@ -16,8 +19,10 @@ from app.logging_config import get_logger
 from app.tasks.analytics_source import FileAnalyticsSource
 from app.tasks.celery_app import celery_app
 from app.analytics.excel_utils import normalize_columns
+from app.utils.blob_storage import upload_file_to_blob
 
 logger = get_logger(__name__)
+settings = get_settings()
 
 
 @celery_app.task(name="app.tasks.sync_tasks.sync_semrush_data")
@@ -195,7 +200,7 @@ def sync_all_integrations() -> dict:
         logger.error("sync_all_integrations_task_failed", error=str(e))
         raise
 
-@celery_app.task(bind=True, name="app.tasks.sync_tasks.srun_analytics_task")
+@celery_app.task(bind=True, name="app.tasks.sync_tasks.run_analytics_task")
 def run_analytics_task(self, request_id: uuid.UUID):
     try:
         logger.info(f"Starting analytics task for request_id={request_id}")
@@ -218,19 +223,27 @@ async def _run_analytics(request_id: uuid.UUID):
         await service.update_status(request, "RUNNING")
         print(4)
         try:
-            source = await resolve_source(request)
-            df = await source.load_dataframe()
+            df = await resolve_source(request)
+            print(5)
             df = normalize_columns(df)
             print('after normalize column')
-            print(df)
-            print(request.filters)
+            print(6)
             df = service.apply_filters(df, request.filters)
-            print(df)
             results = service.compute_metrics(df, request.metrics)
             print('results')
-            print(results)
+            graphs = service.generate_graphs(df, request.metrics)
+            print('graphs')
+            summary_metrics = MetricsCalculator.calculate_summary_metrics(df)
+            print('summary_metrics')
 
             await service.store_results(request.id, results)
+            print('stored results')
+            await service.store_graphs(request.id, graphs)
+            print('stored graphs')
+            await service.store_results(request.id, summary_metrics)
+            print('stored summary_metrics')
+            print('Campaign Level Data Analytics')
+            await service.process_and_store_campaigns(df, request)
             await service.update_status(request, "COMPLETED")
 
         except Exception as e:
@@ -245,14 +258,97 @@ async def resolve_source(request):
         if request.source_type == "file":
             blob_url = await service.get_blob_url_from_db(request.source_id)
             print(blob_url)
-            return FileAnalyticsSource(blob_url)
+            source = FileAnalyticsSource(blob_url)
+            return await source.load_dataframe()
 
         if request.source_type == "google_analytics":
-            return 'Google Source Implementation Pending'
+            print(5)
+            print('getting google data')
+            df = await fetch_google_ads_dataframe(
+                start_date=request.filters["start_date"],
+                end_date=request.filters["end_date"],
+            )
+            print('got google data')
+            local_path = save_df_to_excel(df, 'google_analytics')
+            client_id = 'test-874e6650989r87rr'
+            print('upload file to blob')
+            blob_url = upload_file_to_blob(
+                local_file_path=local_path,
+                clientId=client_id,
+            )
+            print('uploaded file to blob')
+            report = await service.upload_facebook_report(
+                blob_url=blob_url,
+                report_type="google_analytics",
+            )
+            print('uploaded data to db')
+            request.source_id = report.id
+            await session.commit()
+            print('attached id to db')
+            return df
 
         if request.source_type == "facebook_ads":
-            return 'Facebook Ads Implementation Pending'
+            print(5)
+            print('getting facebook data')
+            df = await fetch_facebook_ads_dataframe(
+                start_date=request.filters["start_date"],
+                end_date=request.filters["end_date"],
+            )
+            print('got fb data')
+            print(df)
+            local_path = save_df_to_excel(df, 'facebook_ads')
+            client_id = 'test-874e6650989r87rr'
+            print('upload file to blob')
+            blob_url = upload_file_to_blob(
+                local_file_path=local_path,
+                clientId=client_id,
+            )
+            print('uploaded file to blob')
+            report = await service.upload_facebook_report(
+                blob_url=blob_url,
+                report_type="facebook_ads",
+            )
+            print('uploaded data to db')
+            request.source_id = report.id
+            await session.commit()
+            print('attached id to db')
+            return df
 
         raise ValueError("Unsupported source type")
 
+async def fetch_facebook_ads_dataframe(
+    start_date: str,
+    end_date: str,
+) -> pd.DataFrame:
 
+    print('sent request to facebook')
+    print(start_date)
+    print(end_date)
+    async with FacebookAdsClient() as client:
+        rows = await client.fetch_insights_df(
+            account_id=settings.facebook_app_id,
+            date_from=start_date,
+            date_to=end_date,
+        )
+
+    return pd.DataFrame(rows)
+
+async def fetch_google_ads_dataframe(
+    start_date: str,
+    end_date: str,
+) -> pd.DataFrame:
+
+    print('sent request to google')
+    async with GoogleAdsClient() as client:
+        rows = await client.sync(date_from=start_date, date_to=end_date)
+
+    return pd.DataFrame(rows)
+
+def save_df_to_excel(df: pd.DataFrame, source_type: str) -> str:
+    temp_dir = f"/tmp/{source_type}"
+    os.makedirs(temp_dir, exist_ok=True)
+
+    path = f"{temp_dir}.xlsx"
+    df.to_excel(path, index=False)
+
+    return path

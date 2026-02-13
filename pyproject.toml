@@ -44,6 +44,7 @@ dependencies = [
     "azure-identity>=1.25.1",
     "azure-keyvault-secrets>=4.10.0",
     "colorlog>=6.10.1",
+    "pyarrow>=23.0.0",
 ]
 
 [project.optional-dependencies]

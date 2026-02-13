@@ -303,3 +303,79 @@ class MetricsCalculator:
             }
 
         return comparison
+    
+    @staticmethod
+    def calculate_summary_metrics(df: pl.DataFrame) -> dict[str, float | int]:
+        """
+        Calculate high-level dashboard summary metrics.
+
+        Returns:
+            Dictionary containing:
+            - total_spend
+            - total_leads
+            - cost_per_click
+            - active_campaigns
+        """
+
+        if df is None or len(df) == 0:
+            return {
+                "total_spend": 0.0,
+                "total_leads": 0,
+                "cost_per_click": 0.0,
+                "active_campaigns": 0,
+            }
+
+        # Ensure required columns exist safely
+        required_columns = {
+            "cost": "cost",
+            "clicks": "clicks",
+            "conversions": "conversions",
+            "campaign_id": "campaign_id",
+            "status": "status",
+        }
+
+        if not isinstance(df, pl.DataFrame):
+            df = pl.from_pandas(df)
+
+        # -------------------------
+        # Total Spend
+        # -------------------------
+        total_spend = df.select(pl.col("cost").sum()).item()
+
+        # -------------------------
+        # Total Leads (Assuming conversions = leads)
+        # -------------------------
+        total_leads = df.select(pl.col("conversions").sum()).item()
+
+        # -------------------------
+        # Total Clicks (for CPC)
+        # -------------------------
+        total_clicks = df.select(pl.col("clicks").sum()).item()
+
+        # -------------------------
+        # Cost Per Click (Aggregated)
+        # -------------------------
+        cost_per_click = (
+            total_spend / total_clicks if total_clicks > 0 else 0.0
+        )
+
+        # -------------------------
+        # Active Campaigns
+        # Assumes column "status" == "ACTIVE"
+        # -------------------------
+        if "status" in df.columns:
+            active_campaigns = (
+                df.filter(pl.col("status") == "ACTIVE")
+                .select(pl.col("campaign_id").n_unique())
+                .item()
+            )
+        else:
+            active_campaigns = 0
+
+        return {
+            "total_spend": float(total_spend),
+            "total_leads": int(total_leads),
+            "cost_per_click": float(cost_per_click),
+            "active_campaigns": int(active_campaigns),
+        }
+
