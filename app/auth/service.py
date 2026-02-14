@@ -352,7 +352,7 @@ class AuthService:
                 detail="User not found",
             )
         profile_file = user.profile_file
-        blob_url = profile_file.get("blob_url")
+        blob_url = ''
         if profile_file and profile_file.get("blob_url"):
             blob_url = generate_view_sas(profile_file["blob_url"])
 

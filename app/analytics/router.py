@@ -2,7 +2,7 @@
 
 import os
 from datetime import date, timedelta
-from typing import Annotated
+from typing import Annotated, Optional
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, File, HTTPException, Query, UploadFile
@@ -33,24 +33,25 @@ async def get_analytics_service(
     return AnalyticsService(session=session)
 
 
-@router.get("/dashboard", response_model=DashboardMetrics)
+@router.get("/dashboard", response_model=None)
 async def get_dashboard_metrics(
-    start_date: date | None = None,
-    end_date: date | None = None,
+    client_id: CurrentClientId,
+    source_type: Optional[str] = Query(None),
+    start_date: Optional[str] = Query(None),
+    end_date: Optional[str] = Query(None),
     service: AnalyticsService = Depends(get_analytics_service),
-    _: dict = Depends(require_role("analyst")),  # require at least analyst role
-) -> DashboardMetrics:
+):
     """
     Get aggregated dashboard metrics.
     
     If dates are not provided, defaults to last 30 days.
     """
-    if not end_date:
-        end_date = date.today()
-    if not start_date:
-        start_date = end_date - timedelta(days=30)
-        
-    return await service.get_dashboard_metrics(start_date, end_date)
+    return await service.get_dashboard(
+        client_id=str(client_id),
+        source_type=source_type,
+        start_date=start_date,
+        end_date=end_date,
+    )
 
 
 @router.get("/trend", response_model=TrendData)
