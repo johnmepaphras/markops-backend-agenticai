@@ -2,7 +2,7 @@
 
 import os
 from datetime import date, datetime, timedelta
-from typing import Any
+from typing import Any, Optional
 import uuid
 import warnings
 
@@ -12,6 +12,7 @@ import pandas as pd
 import polars as pl
 from sqlalchemy import delete, insert, select
 from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.exc import SQLAlchemyError
 from uuid import UUID
 
 from app.analytics.metric_registry import METRIC_REGISTRY
@@ -1023,8 +1024,88 @@ class AnalyticsService:
 
         return campaign
 
-    async def get_dashboard(client_id: str):
-        pass
+    async def get_dashboard(self, client_id: str, source_type: Optional[str] = None, start_date: Optional[str] = None, end_date: Optional[str] = None):
+        try:
+            stmt = select(AnalyticsRequest).where(
+                AnalyticsRequest.account_id == client_id
+            )
+
+            if source_type:
+                stmt = stmt.where(
+                    AnalyticsRequest.source_type == source_type
+                )
+
+            if start_date and end_date:
+                stmt = stmt.where(
+                    AnalyticsRequest.filters.op("->>")("start_date") == start_date,
+                    AnalyticsRequest.filters.op("->>")("end_date") == end_date,
+                )
+
+            stmt = stmt.order_by(AnalyticsRequest.created_at.desc())
+
+            result = await self.session.execute(stmt)
+            analytics_request = result.scalars().first()
+
+            if not analytics_request:
+                print('here in fallback')
+                fallback_stmt = (
+                    select(AnalyticsRequest)
+                    .where(AnalyticsRequest.client_id == client_id)
+                    .order_by(AnalyticsRequest.created_at.desc())
+                )
+
+                fallback_result = await self.session.execute(fallback_stmt)
+                analytics_request = fallback_result.scalars().first()
+
+            if not analytics_request:
+                raise HTTPException(
+                    status_code=status.HTTP_404_NOT_FOUND,
+                    detail="No dashboard data found for this client",
+                )
+
+            metrics_stmt = select(AnalyticsResult).where(
+                AnalyticsResult.analytics_request_id == analytics_request.id
+            )
+
+            metrics_result = await self.session.execute(metrics_stmt)
+            metrics = metrics_result.scalars().all()
+
+            graphs_stmt = select(AnalyticsGraph).where(
+                AnalyticsGraph.analytics_request_id == analytics_request.id
+            )
+
+            graphs_result = await self.session.execute(graphs_stmt)
+            graphs = graphs_result.scalars().all()
+
+            return {
+                "id": analytics_request.id,
+                "client_id": analytics_request.account_id,
+                "source_type": analytics_request.source_type,
+                "filters": analytics_request.filters,
+                "metrics": [
+                    {
+                        "metric_name": m.metric_name,
+                        "metric_value": m.metric_value,
+                        "computed_at": m.computed_at,
+                    }
+                    for m in metrics
+                ],
+                "graphs": [
+                    {
+                        "graph_type": g.graph_type,
+                        "metric_name": g.metric_name,
+                        "graph_data": g.graph_data,
+                        "created_at": g.created_at,
+                    }
+                    for g in graphs
+                ],
+            }
+
+        except SQLAlchemyError as e:
+            raise HTTPException(
+                status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+                detail=f"Database error: {str(e)}",
+            )
 
     @staticmethod
     def save_campaign_df_to_excel(df, source_type: str) -> str:
