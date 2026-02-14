@@ -511,11 +511,9 @@ class AnalyticsService:
     async def upload_excel_report(
             self,
             file: UploadFile,
+            clientId: str,
         ) -> dict:
             print('here')
-            
-            #need to fetch this from router
-            client_id = 'test-874e6650989r87rr'
 
             if not file.filename.endswith((".xls", ".xlsx")):
                 raise HTTPException(status_code=400, detail="Invalid file type")
@@ -540,7 +538,7 @@ class AnalyticsService:
 
             blob_url = upload_file_to_blob(
                 local_file_path=local_file_path,
-                clientId=client_id,
+                clientId=clientId,
             )
 
             record = {
@@ -550,7 +548,7 @@ class AnalyticsService:
                     "filename": file.filename,
                     "blob_url": blob_url,
                     "campaign_type": "campaign_report",
-                    "client_id": client_id,
+                    "client_id": clientId,
                     "size": file.size,
                 },
             }
@@ -568,12 +566,10 @@ class AnalyticsService:
     async def upload_facebook_report(
             self,
             blob_url: str,
-            report_type: str
+            report_type: str,
+            clientId: str,
         ) -> dict:
             print('here')
-            
-            #need to fetch this from router
-            client_id = 'test-874e6650989r87rr'
 
             record = {
                 "report_type": report_type,
@@ -582,7 +578,7 @@ class AnalyticsService:
                     "filename": report_type,
                     "blob_url": blob_url,
                     "campaign_type": report_type,
-                    "client_id": client_id,
+                    "client_id": clientId,
                 },
             }
 
@@ -664,11 +660,12 @@ class AnalyticsService:
         ]
     
     async def create_analytics_request(self, payload):
+        #storing client_id as account_id
         request = AnalyticsRequest(
             id=uuid.uuid4(),
             source_type=payload.source_type,
             source_id=payload.source_id,
-            # account_id=payload.account_id,
+            account_id=payload.account_id,
             metrics=payload.metrics,
             filters = payload.filters.model_dump(mode="json") if payload.filters else None,
             status="PENDING",
@@ -967,10 +964,9 @@ class AnalyticsService:
 
             local_file_path = AnalyticsService.save_campaign_df_to_excel(campaign_df, file_name)
 
-            clientId = 'test-874e6650989r87rr'
             blob_url = upload_file_to_blob(
                 local_file_path=local_file_path,
-                clientId=clientId,
+                clientId=request.account_id,
             )
 
             file_info = {
@@ -983,7 +979,7 @@ class AnalyticsService:
             campaign_record = CampaignAnalytics(
                 id=uuid.uuid4(),
                 analytics_request_id=request.id,
-                client_id = clientId,
+                client_id = request.account_id,
                 campaign_id=str(campaign_id),
                 campaign_name=campaign_name,
                 metrics=summary_metrics,
@@ -995,6 +991,40 @@ class AnalyticsService:
             self.session.add(campaign_record)
 
         await self.session.commit()
+
+    async def get_filters(self, client_id: str):
+        stmt = (
+            select(AnalyticsRequest.filters)
+            .where(AnalyticsRequest.account_id == client_id)
+            .order_by(AnalyticsRequest.created_at.desc())
+        )
+
+        result = await self.session.execute(stmt)
+
+        filters_list = [row.filters for row in result.all()]
+
+        return filters_list
+
+    async def get_campaign(self, client_id: str, campaign_id: str, start_date: str, end_date: str):
+        stmt = (
+            select(CampaignAnalytics)
+            .where(CampaignAnalytics.client_id == client_id,
+                CampaignAnalytics.campaign_id == campaign_id,
+                CampaignAnalytics.filters["start_date"].astext == start_date,
+                CampaignAnalytics.filters["end_date"].astext == end_date,
+            )
+        )
+
+        data = await self.session.execute(stmt)
+        campaign = data.scalar_one_or_none()
+
+        if not campaign:
+            raise HTTPException(status_code=404, detail="Campaign not found")
+
+        return campaign
+
+    async def get_dashboard(client_id: str):
+        pass
 
     @staticmethod
     def save_campaign_df_to_excel(df, source_type: str) -> str:
@@ -1052,13 +1082,13 @@ class AnalyticsService:
 
         return graphs
 
-    async def get_campaign_list(self):
+    async def get_campaign_list(self, client_id: str):
 
         stmt = select(
             CampaignAnalytics.campaign_id,
             CampaignAnalytics.campaign_name,
             CampaignAnalytics.filters
-        )
+        ).where(CampaignAnalytics.client_id == client_id)
 
         result = await self.session.execute(stmt)
 
