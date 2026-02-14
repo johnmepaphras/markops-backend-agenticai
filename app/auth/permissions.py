@@ -108,10 +108,29 @@ async def get_current_superuser(
         )
     return current_user
 
+async def get_current_client_id(
+    current_user: Annotated[User, Depends(get_current_active_user)]
+) -> uuid.UUID:
+    
+    if current_user.client_id is None:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="User is not associated with any client",
+        )
+    
+    return current_user.client_id
+
+async def get_current_user_id(
+    current_user: Annotated[User, Depends(get_current_active_user)]
+) -> uuid.UUID:
+    return current_user.id
+
 
 # Type aliases for dependencies
 CurrentUser = Annotated[User, Depends(get_current_active_user)]
 CurrentSuperuser = Annotated[User, Depends(get_current_superuser)]
+CurrentClientId = Annotated[uuid.UUID, Depends(get_current_client_id)]
+CurrentUserId = Annotated[uuid.UUID, Depends(get_current_user_id)]
 
 
 def require_permission(resource: str, action: str) -> Callable:

@@ -18,7 +18,7 @@ from app.analytics.schemas import (
     TrendData,
 )
 from app.analytics.service import AnalyticsService
-from app.auth.permissions import require_role
+from app.auth.permissions import CurrentUser, require_role, CurrentClientId
 from app.database import get_db
 from app.dependencies import DBSession
 from app.tasks.sync_tasks import run_analytics_task
@@ -83,8 +83,8 @@ async def get_campaign_performance(
     # limit: int | None = Query(None, ge=1, description="Limit number of results"),
     # campaign_ids: list[str] | None = Query(None, description="Filter by campaign IDs"),
     # sources: list[str] | None = Query(None, description="Filter by sources"),
+    client_id: CurrentClientId,
     service: AnalyticsService = Depends(get_analytics_service),
-    _: dict = Depends(require_role("analyst")),
 ) -> list[CampaignPerformance]:
     """
     Get performance metrics by campaign.
@@ -96,8 +96,32 @@ async def get_campaign_performance(
     # if not start_date:
     #     start_date = end_date - timedelta(days=30)
         
-    return await service.get_campaign_list()
+    return await service.get_campaign_list(str(client_id))
 
+@router.get("/filters", response_model=None)
+async def get_filters(
+    client_id: CurrentClientId,
+    service: AnalyticsService = Depends(get_analytics_service),
+):
+    """
+    Return Filters List Based On Client
+    """
+       
+    return await service.get_filters(str(client_id))
+
+@router.get("/campaign/{campaign_id}/{start_date}/{end_date}", response_model=None)
+async def get_campaign(
+    client_id: CurrentClientId,
+    campaign_id: str,
+    start_date: str,
+    end_date: str,
+    service: AnalyticsService = Depends(get_analytics_service),
+):
+    """
+    Return Campaign Based On ID
+    """
+       
+    return await service.get_campaign(str(client_id), campaign_id, start_date, end_date)
 
 @router.get("/platforms", response_model=list[PlatformPerformance])
 async def get_platform_performance(
@@ -133,23 +157,27 @@ async def get_platform_performance(
 
 @router.post("/upload")
 async def upload_report(
+    client_id: CurrentClientId,
     file: UploadFile = File(...),
     service: AnalyticsService = Depends(get_analytics_service),
 ):
     return await service.upload_excel_report(
         file=file,
+        clientId=str(client_id)
     )
 
 @router.get("/reports")
 async def list_reports(
+    client_id: CurrentClientId,
     report_type: str | None = Query(None),
-    service: AnalyticsService = Depends(get_analytics_service)
+    service: AnalyticsService = Depends(get_analytics_service),
 ):
     return await service.get_reports(report_type)
 
 @router.get("/reports/{report_id}")
 async def get_report(
     report_id: int,
+    client_id: CurrentClientId,
     service: AnalyticsService = Depends(get_analytics_service)
 ):
     return await service.get_report_rows(report_id)
@@ -157,6 +185,7 @@ async def get_report(
 @router.delete("/reports/{report_id}")
 async def delete_report(
     report_id: int,
+    client_id: CurrentClientId,
     service: AnalyticsService = Depends(get_analytics_service)
 ):
     return await service.delete_report(report_id)
@@ -164,14 +193,14 @@ async def delete_report(
 @router.post("/compute")
 async def compute_analytics(
     payload: AnalyticsComputeRequest,
+    client_id: CurrentClientId,
     service: AnalyticsService = Depends(get_analytics_service),
 ):
     if (payload.source_type == "file" and not payload.source_id):
         raise ValueError("source_id is required when source_type='file'")
+    payload.account_id = str(client_id)
     request_id = await service.create_analytics_request(payload)
-    print(request_id)
 
-    # 🔥 Send to Celery
     run_analytics_task.delay(request_id)
     print(1)
 
@@ -183,6 +212,7 @@ async def compute_analytics(
 @router.get("/data/{request_id}")
 async def get_analytics(
     request_id: UUID,
+    client_id: CurrentClientId,
     service: AnalyticsService = Depends(get_analytics_service),
 ):
     return await service.get_analytics_result(request_id)

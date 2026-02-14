@@ -270,16 +270,16 @@ async def resolve_source(request):
             )
             print('got google data')
             local_path = save_df_to_excel(df, 'google_analytics')
-            client_id = 'test-874e6650989r87rr'
             print('upload file to blob')
             blob_url = upload_file_to_blob(
                 local_file_path=local_path,
-                clientId=client_id,
+                clientId=request.account_id,
             )
             print('uploaded file to blob')
             report = await service.upload_facebook_report(
                 blob_url=blob_url,
                 report_type="google_analytics",
+                clientId=request.account_id,
             )
             print('uploaded data to db')
             request.source_id = report.id
@@ -297,16 +297,16 @@ async def resolve_source(request):
             print('got fb data')
             print(df)
             local_path = save_df_to_excel(df, 'facebook_ads')
-            client_id = 'test-874e6650989r87rr'
             print('upload file to blob')
             blob_url = upload_file_to_blob(
                 local_file_path=local_path,
-                clientId=client_id,
+                clientId=request.account_id,
             )
             print('uploaded file to blob')
             report = await service.upload_facebook_report(
                 blob_url=blob_url,
                 report_type="facebook_ads",
+                clientId=request.account_id,
             )
             print('uploaded data to db')
             request.source_id = report.id
