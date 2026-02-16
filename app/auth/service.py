@@ -15,12 +15,13 @@ from app.auth.jwt import (
     get_password_hash,
     verify_password,
 )
-from app.auth.models import Client, Permission, Role, User
+from app.auth.models import Client, Permission, Profile, Role, User
 from app.auth.schemas import (
     ClientCreate,
     ClientUpdate,
     LoginRequest,
     PermissionCreate,
+    ProfileCreate,
     RoleCreate,
     RoleUpdate,
     Token,
@@ -361,6 +362,60 @@ class AuthService:
             "email": user.email,
             "full_name": user.full_name,
             "blob_url": blob_url,
+        }
+    
+    #profile
+    async def create_client_profile(db: AsyncSession, client_id: uuid.UUID, profile_data: ProfileCreate):
+        profile = Profile(
+            name=profile_data.name,
+            access_config=profile_data.access_config,
+            credentials=profile_data.credentials,
+            client_id=client_id,
+        )
+        db.add(profile)
+
+        await db.commit()
+        db.refresh(profile)
+        return profile
+
+    async def get_client_profiles(db: AsyncSession, client_id: uuid.UUID):
+        result = await db.execute(select(Profile).where(Profile.client_id == client_id))
+        profiles = list(result.scalars().all())
+
+        return profiles
+
+    async def assign_profile_to_user(db: AsyncSession, client_id: uuid.UUID, user_id: uuid.UUID, profile_id: uuid.UUID):
+        result = await db.execute(select(User).where(User.id == user_id))
+        user = result.scalar_one_or_none()
+        data = await db.execute(select(Profile).where(Profile.id == profile_id))
+        profile = data.scalar_one_or_none()
+
+        if not user or not profile:
+            raise HTTPException(status_code=404, detail="User or Profile not found")
+
+        # Ensure same client
+        if user.client_id != client_id or profile.client_id != client_id:
+            raise HTTPException(status_code=403, detail="Cross-client access denied")
+
+        user.profiles.append(profile)
+
+        db.commit()
+
+        return {"message": "Profile assigned successfully"}
+
+    async def get_user_profiles(db: AsyncSession, user_id: uuid.UUID, client_id: uuid.UUID):
+        result = await db.execute(select(User).where(User.id == user_id))
+        user = result.scalar_one_or_none()
+
+        if not user:
+            raise HTTPException(status_code=404, detail="User not found")
+
+        if user.client_id != client_id:
+            raise HTTPException(status_code=403, detail="Unauthorized")
+
+        return {
+            "userId": user_id,
+            "profiles": user.profiles
         }
 
 
