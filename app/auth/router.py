@@ -1,18 +1,20 @@
 """Authentication API router."""
 
-from typing import Any
+from typing import Any, List
 import uuid
 
 from fastapi import APIRouter, Depends, File, HTTPException, UploadFile, status
 from uuid import UUID
 
 from app.auth.models import User
-from app.auth.permissions import CurrentSuperuser, CurrentUser, get_current_user
+from app.auth.permissions import CurrentClientId, CurrentSuperuser, CurrentUser, get_current_user
 from app.auth.schemas import (
     AssignRolesRequest,
     LoginRequest,
     PermissionCreate,
     PermissionResponse,
+    ProfileCreate,
+    ProfileResponse,
     RefreshTokenRequest,
     ClientCreate,
     ClientUpdate,
@@ -484,3 +486,36 @@ async def get_user_profile(
     db: DBSession,
 ):
     return await AuthService.get_user_profile(db, user_id)
+
+@router.post("/profile", response_model=ProfileResponse, status_code=status.HTTP_200_OK)
+async def create_client_profile(
+    payload: ProfileCreate,
+    client_id: CurrentClientId,
+    db: DBSession,
+):
+    return await AuthService.create_client_profile(db, client_id, payload)
+
+@router.get("/profiles", response_model=List[ProfileResponse], status_code=status.HTTP_200_OK)
+async def get_profiles(
+    client_id: CurrentClientId,
+    db: DBSession,
+):
+    return await AuthService.get_client_profiles(db, client_id)
+
+@router.post("/users/{user_id}/assign-profile/{profile_id}")
+async def assign_profile_to_user(
+    user_id: uuid.UUID,
+    profile_id: uuid.UUID,
+    client_id: CurrentClientId,
+    db: DBSession,
+):
+    return await AuthService.assign_profile_to_user(db, client_id, user_id, profile_id)
+
+
+@router.get("/users/{user_id}/profiles", response_model=None)
+async def get_user_profiles(
+    user_id: uuid.UUID,
+    client_id: CurrentClientId,
+    db: DBSession,
+):
+    return await AuthService.get_user_profiles(db, user_id, client_id)

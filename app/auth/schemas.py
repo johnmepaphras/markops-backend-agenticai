@@ -1,5 +1,6 @@
 """Pydantic schemas for authentication."""
 
+from typing import Any, Dict, Optional
 import uuid
 from datetime import datetime
 
@@ -190,3 +191,18 @@ class RegisterUser(BaseModel):
     email: EmailStr
     full_name: str = Field(..., min_length=1, max_length=255)
     password: str = Field(..., min_length=8, max_length=100)
+
+class ProfileCreate(BaseModel):
+    name: str
+    access_config: Optional[Dict[str, Any]] = None
+    credentials: Optional[Dict[str, Any]] = None
+
+
+class ProfileResponse(BaseModel):
+    id: uuid.UUID
+    name: str
+    access_config: Optional[Dict[str, Any]]
+    credentials: Optional[Dict[str, Any]]
+
+    class Config:
+        from_attributes = True
