@@ -21,7 +21,7 @@ from app.analytics.service import AnalyticsService
 from app.auth.permissions import CurrentUser, require_role, CurrentClientId
 from app.database import get_db
 from app.dependencies import DBSession
-from app.tasks.sync_tasks import run_analytics_task
+# from app.tasks.sync_tasks import run_analytics_task
 
 router = APIRouter(prefix="/analytics", tags=["analytics"])
 
@@ -202,7 +202,7 @@ async def compute_analytics(
     payload.account_id = str(client_id)
     request_id = await service.create_analytics_request(payload)
 
-    run_analytics_task.delay(request_id)
+    # run_analytics_task.delay(request_id)
     print(1)
 
     return {

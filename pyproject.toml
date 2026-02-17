@@ -45,6 +45,7 @@ dependencies = [
     "azure-keyvault-secrets>=4.10.0",
     "colorlog>=6.10.1",
     "pyarrow>=23.0.0",
+    "apscheduler>=3.11.2",
 ]
 
 [project.optional-dependencies]

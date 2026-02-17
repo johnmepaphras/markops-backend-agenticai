@@ -77,21 +77,21 @@ class Settings(BaseSettings):
 
     # Celery
     # Celery
-    celery_broker_url: str | None = Field(
-        default=None, alias="CELERY_BROKER_URL"
-    )
-    celery_result_backend: str | None = Field(
-        default=None, alias="CELERY_RESULT_BACKEND"
-    )
+    # celery_broker_url: str | None = Field(
+    #     default=None, alias="CELERY_BROKER_URL"
+    # )
+    # celery_result_backend: str | None = Field(
+    #     default=None, alias="CELERY_RESULT_BACKEND"
+    # )
 
-    @model_validator(mode="after")
-    def set_celery_defaults(self) -> "Settings":
-        """Set Celery defaults based on Redis URL if not provided."""
-        if not self.celery_broker_url:
-            self.celery_broker_url = f"{str(self.redis_url)}/1"
-        if not self.celery_result_backend:
-            self.celery_result_backend = f"{str(self.redis_url)}/2"
-        return self
+    # @model_validator(mode="after")
+    # def set_celery_defaults(self) -> "Settings":
+    #     """Set Celery defaults based on Redis URL if not provided."""
+    #     if not self.celery_broker_url:
+    #         self.celery_broker_url = f"{str(self.redis_url)}/1"
+    #     if not self.celery_result_backend:
+    #         self.celery_result_backend = f"{str(self.redis_url)}/2"
+    #     return self
 
     # SEMrush
     semrush_api_key: str = Field(default="", alias="SEMRUSH_API_KEY")
