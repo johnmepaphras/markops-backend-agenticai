@@ -15,6 +15,7 @@ from app.auth.schemas import (
     PermissionResponse,
     ProfileCreate,
     ProfileResponse,
+    ProfileUpdate,
     RefreshTokenRequest,
     ClientCreate,
     ClientUpdate,
@@ -519,3 +520,20 @@ async def get_user_profiles(
     db: DBSession,
 ):
     return await AuthService.get_user_profiles(db, user_id, client_id)
+
+@router.put("/profiles/{profile_id}", response_model=ProfileResponse)
+async def update_client_profile(
+    payload: ProfileUpdate,
+    client_id: CurrentClientId,
+    profile_id: uuid.UUID,
+    db: DBSession,
+):
+    return await AuthService.update_profile(db, client_id, profile_id, payload)
+
+@router.delete("/profiles/{profile_id}", response_model=None)
+async def delete_profile(
+    profile_id: uuid.UUID,
+    client_id: CurrentClientId,
+    db: DBSession,
+):
+    return await AuthService.delete_profile(db, client_id, profile_id)
