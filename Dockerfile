@@ -28,8 +28,8 @@ COPY . .
 
 # Expose ports (API + Flower)
 # EXPOSE 3050 5555
-EXPOSE 3060
+EXPOSE 3080
 
 # Run supervisord
 # CMD ["uv", "run", "supervisord", "-c", "/etc/supervisord.conf"]
-CMD ["uv", "run", "uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "3060"]
+CMD ["uv", "run", "uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "3080"]
