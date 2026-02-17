@@ -206,3 +206,9 @@ class ProfileResponse(BaseModel):
 
     class Config:
         from_attributes = True
+
+class ProfileUpdate(BaseModel):
+    name: Optional[str] = None
+    access_config: Optional[Dict[str, Any]] = None
+    credentials: Optional[Dict[str, Any]] = None
+    is_active: Optional[bool] = None
