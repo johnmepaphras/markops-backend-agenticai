@@ -8,6 +8,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 from prometheus_client import make_asgi_app
 
+from app.analytics.cron_service import fetch_google_analytics_data
 from app.config import get_settings
 from app.logging_config import configure_logging, get_logger
 from app.middleware.rate_limit import RateLimitMiddleware
@@ -16,12 +17,17 @@ from app.middleware.rate_limit import RateLimitMiddleware
 from app.auth.router import router as auth_router
 from app.ai.router import router as ai_router
 from app.analytics.router import router as analytics_router
+from apscheduler.schedulers.asyncio import AsyncIOScheduler
+from apscheduler.triggers.cron import CronTrigger
+from pytz import timezone
+from apscheduler.triggers.interval import IntervalTrigger
 # from app.analytics.router import router as analytics_router
 # from app.dashboard.router import router as dashboard_router
 
 settings = get_settings()
 configure_logging()
 logger = get_logger(__name__)
+scheduler = AsyncIOScheduler()
 
 
 @asynccontextmanager
@@ -39,26 +45,35 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
         version=settings.app_version,
         environment=settings.environment,
     )
+    scheduler.add_job(
+        fetch_google_analytics_data,
+        CronTrigger(hour=0, minute=0, timezone="Asia/Kolkata"),  # Midnight
+        id="ga_midnight_job",
+        # IntervalTrigger(seconds=60),
+        replace_existing=True,
+    )
+    scheduler.start()
     
     # Debug Redis Config
     # Redact sensitive info
-    redis_url_safe = str(settings.redis_url)
-    if "@" in redis_url_safe:
-        # Simple redaction
-        parts = redis_url_safe.split("@")
-        redis_url_safe = f"redis://***@{parts[-1]}"
+    # redis_url_safe = str(settings.redis_url)
+    # if "@" in redis_url_safe:
+    #     # Simple redaction
+    #     parts = redis_url_safe.split("@")
+    #     redis_url_safe = f"redis://***@{parts[-1]}"
     
-    logger.info(
-        "redis_configuration",
-        redis_url_configured=redis_url_safe,
-        celery_broker=settings.celery_broker_url,
-    )
+    # logger.info(
+    #     "redis_configuration",
+    #     redis_url_configured=redis_url_safe,
+    #     celery_broker=settings.celery_broker_url,
+    # )
     
     # TODO: Initialize database connection pool
     # TODO: Initialize Redis connection
     # TODO: Warm up caches
     
     yield
+    scheduler.shutdown()
     
     # Shutdown
     logger.info("application_shutdown")
