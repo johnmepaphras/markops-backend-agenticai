@@ -329,7 +329,7 @@ async def delete_user(
     return 'User Deleted Successfully'
 
 
-@router.post("/users/{user_id}/roles", response_model=UserResponse)
+@router.post("/users/{user_id}/roles", response_model=None)
 async def assign_user_roles(
     user_id: uuid.UUID,
     roles_data: AssignRolesRequest,
