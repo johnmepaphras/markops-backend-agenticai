@@ -40,6 +40,7 @@ async def get_dashboard_metrics(
     start_date: Optional[str] = Query(None),
     end_date: Optional[str] = Query(None),
     service: AnalyticsService = Depends(get_analytics_service),
+    _: dict = Depends(require_role("analyst", "clientadmin", "admin", "user", "viewer", "superadmin")),
 ):
     """
     Get aggregated dashboard metrics.
@@ -86,6 +87,7 @@ async def get_campaign_performance(
     # sources: list[str] | None = Query(None, description="Filter by sources"),
     client_id: CurrentClientId,
     service: AnalyticsService = Depends(get_analytics_service),
+    _: dict = Depends(require_role("analyst", "clientadmin", "admin", "user", "viewer", "superadmin")),
 ) -> list[CampaignPerformance]:
     """
     Get performance metrics by campaign.
@@ -103,6 +105,7 @@ async def get_campaign_performance(
 async def get_filters(
     client_id: CurrentClientId,
     service: AnalyticsService = Depends(get_analytics_service),
+    _: dict = Depends(require_role("analyst", "clientadmin", "admin", "user", "viewer", "superadmin")),
 ):
     """
     Return Filters List Based On Client
@@ -117,6 +120,7 @@ async def get_campaign(
     start_date: str,
     end_date: str,
     service: AnalyticsService = Depends(get_analytics_service),
+    _: dict = Depends(require_role("analyst", "clientadmin", "admin", "user", "viewer", "superadmin")),
 ):
     """
     Return Campaign Based On ID
@@ -161,6 +165,7 @@ async def upload_report(
     client_id: CurrentClientId,
     file: UploadFile = File(...),
     service: AnalyticsService = Depends(get_analytics_service),
+    _: dict = Depends(require_role("analyst", "clientadmin", "admin", "user", "superadmin")),
 ):
     return await service.upload_excel_report(
         file=file,
@@ -172,6 +177,7 @@ async def list_reports(
     client_id: CurrentClientId,
     report_type: str | None = Query(None),
     service: AnalyticsService = Depends(get_analytics_service),
+    _: dict = Depends(require_role("analyst", "clientadmin", "admin", "user", "viewer", "superadmin")),
 ):
     return await service.get_reports(report_type)
 
@@ -179,7 +185,8 @@ async def list_reports(
 async def get_report(
     report_id: int,
     client_id: CurrentClientId,
-    service: AnalyticsService = Depends(get_analytics_service)
+    service: AnalyticsService = Depends(get_analytics_service),
+    _: dict = Depends(require_role("analyst", "clientadmin", "admin", "user", "viewer", "superadmin")),
 ):
     return await service.get_report_rows(report_id)
 
@@ -187,7 +194,8 @@ async def get_report(
 async def delete_report(
     report_id: int,
     client_id: CurrentClientId,
-    service: AnalyticsService = Depends(get_analytics_service)
+    service: AnalyticsService = Depends(get_analytics_service),
+    _: dict = Depends(require_role("analyst", "clientadmin", "admin", "superadmin")),
 ):
     return await service.delete_report(report_id)
 
@@ -196,6 +204,7 @@ async def compute_analytics(
     payload: AnalyticsComputeRequest,
     client_id: CurrentClientId,
     service: AnalyticsService = Depends(get_analytics_service),
+    _: dict = Depends(require_role("analyst", "clientadmin", "admin", "user", "superadmin")),
 ):
     if (payload.source_type == "file" and not payload.source_id):
         raise ValueError("source_id is required when source_type='file'")
@@ -215,6 +224,7 @@ async def get_analytics(
     request_id: UUID,
     client_id: CurrentClientId,
     service: AnalyticsService = Depends(get_analytics_service),
+    _: dict = Depends(require_role("analyst", "clientadmin", "admin", "user", "viewer", "superadmin")),
 ):
     return await service.get_analytics_result(request_id)
 

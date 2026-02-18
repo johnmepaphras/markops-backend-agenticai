@@ -7,7 +7,7 @@ from fastapi import APIRouter, Depends, File, HTTPException, UploadFile, status
 from uuid import UUID
 
 from app.auth.models import User
-from app.auth.permissions import CurrentClientId, CurrentSuperuser, CurrentUser, get_current_user
+from app.auth.permissions import CurrentClientId, CurrentSuperuser, CurrentUser, get_current_user, require_role
 from app.auth.schemas import (
     AssignRolesRequest,
     LoginRequest,
@@ -88,7 +88,10 @@ async def refresh_token(refresh_data: RefreshTokenRequest, db: DBSession) -> Tok
 
 
 @router.get("/me", response_model=None, status_code=status.HTTP_200_OK)
-async def get_current_user_info(current_user: CurrentUser):
+async def get_current_user_info(
+    current_user: CurrentUser, 
+    _: dict = Depends(require_role("analyst", "clientadmin", "admin", "user", "viewer", "superadmin")),
+    ):
     """
     Get current user information.
     
@@ -103,7 +106,8 @@ async def get_current_user_info(current_user: CurrentUser):
 
 @router.put("/me", response_model=UserResponse)
 async def update_current_user_info(
-    user_data: UserUpdate, current_user: CurrentUser, db: DBSession
+    user_data: UserUpdate, current_user: CurrentUser, db: DBSession,
+    _: dict = Depends(require_role("analyst", "clientadmin", "admin", "user", "viewer", "superadmin")),
 ) -> User:
     """
     Update current user information.
@@ -122,7 +126,8 @@ async def update_current_user_info(
 # Client management endpoints (Superadmin only)
 @router.post("/clients", response_model=ClientResponse, status_code=status.HTTP_201_CREATED)
 async def create_client(
-    client_data: ClientCreate, current_user: CurrentSuperuser, db: DBSession
+    client_data: ClientCreate, current_user: CurrentSuperuser, db: DBSession,
+    _: dict = Depends(require_role("superadmin")),
 ):
     """Create a new client (Superadmin only)."""
     return await ClientService.create_client(db, client_data)
@@ -134,6 +139,7 @@ async def list_clients(
     limit: int = 100,
     current_user: CurrentSuperuser = None,
     db: DBSession = None,
+    _: dict = Depends(require_role("superadmin")),
 ):
     """List all clients (Superadmin only)."""
     return await ClientService.get_clients(db, skip, limit)
@@ -141,7 +147,8 @@ async def list_clients(
 
 @router.get("/clients/{client_id}", response_model=ClientResponse)
 async def get_client(
-    client_id: uuid.UUID, current_user: CurrentSuperuser, db: DBSession
+    client_id: uuid.UUID, current_user: CurrentSuperuser, db: DBSession,
+    _: dict = Depends(require_role("superadmin")),
 ):
     """Get client by ID (Superadmin only)."""
     client = await ClientService.get_client_by_id(db, client_id)
@@ -159,6 +166,7 @@ async def update_client(
     client_data: ClientUpdate,
     current_user: CurrentSuperuser,
     db: DBSession,
+    _: dict = Depends(require_role("superadmin")),
 ):
     """Update client (Superadmin only)."""
     return await ClientService.update_client(db, client_id, client_data)
@@ -166,7 +174,8 @@ async def update_client(
 
 @router.delete("/clients/{client_id}")
 async def delete_client(
-    client_id: uuid.UUID, current_user: CurrentSuperuser, db: DBSession
+    client_id: uuid.UUID, current_user: CurrentSuperuser, db: DBSession,
+    _: dict = Depends(require_role("superadmin")),
 ):
     """Delete client (Superadmin only)."""
     await ClientService.delete_client(db, client_id)
@@ -180,6 +189,7 @@ async def list_users(
     limit: int = 100,
     current_user: CurrentUser = None,
     db: DBSession = None,
+    _: dict = Depends(require_role("clientadmin", "superadmin")),
 ) -> list[User]:
     """
     List users.
@@ -206,7 +216,8 @@ async def list_users(
 
 @router.post("/users", response_model=UserResponseCreate, status_code=status.HTTP_201_CREATED)
 async def create_user(
-    user_data: UserCreate, current_user: CurrentUser, db: DBSession
+    user_data: UserCreate, current_user: CurrentUser, db: DBSession,
+    _: dict = Depends(require_role("clientadmin", "superadmin")),
 ) -> User:
     """
     Create a new user.
@@ -237,7 +248,8 @@ async def create_user(
 
 @router.get("/users/{user_id}", response_model=UserResponse)
 async def get_user(
-    user_id: uuid.UUID, current_user: CurrentUser, db: DBSession
+    user_id: uuid.UUID, current_user: CurrentUser, db: DBSession,
+    _: dict = Depends(require_role("clientadmin", "superadmin")),
 ) -> User:
     """
     Get user by ID.
@@ -274,6 +286,7 @@ async def update_user(
     user_data: UserUpdate,
     current_user: CurrentUser,
     db: DBSession,
+    _: dict = Depends(require_role("clientadmin", "superadmin")),
 ) -> User:
     """
     Update user.
@@ -297,7 +310,8 @@ async def update_user(
 
 @router.delete("/users/{user_id}")
 async def delete_user(
-    user_id: uuid.UUID, current_user: CurrentUser, db: DBSession
+    user_id: uuid.UUID, current_user: CurrentUser, db: DBSession,
+    _: dict = Depends(require_role("clientadmin", "superadmin")),
 ) -> None:
     """
     Delete user.
@@ -321,6 +335,7 @@ async def assign_user_roles(
     roles_data: AssignRolesRequest,
     current_user: CurrentUser,
     db: DBSession,
+    _: dict = Depends(require_role("clientadmin", "superadmin")),
 ) -> User:
     """
     Assign roles to a user.
@@ -341,7 +356,7 @@ async def assign_user_roles(
 
 # Role management endpoints
 @router.get("/roles", response_model=list[RoleResponse])
-async def list_roles(current_user: CurrentUser, db: DBSession) -> list:
+async def list_roles(current_user: CurrentUser, db: DBSession, _: dict = Depends(require_role("analyst", "clientadmin", "admin", "user", "viewer", "superadmin")),) -> list:
     """
     List all roles.
     
@@ -357,7 +372,8 @@ async def list_roles(current_user: CurrentUser, db: DBSession) -> list:
 
 @router.post("/roles", response_model=RoleResponse, status_code=status.HTTP_201_CREATED)
 async def create_role(
-    role_data: RoleCreate, current_user: CurrentSuperuser, db: DBSession
+    role_data: RoleCreate, current_user: CurrentSuperuser, db: DBSession,
+    _: dict = Depends(require_role("superadmin")),
 ):
     """
     Create a new role (admin only).
@@ -374,7 +390,7 @@ async def create_role(
 
 
 @router.get("/roles/{role_id}", response_model=RoleResponse)
-async def get_role(role_id: uuid.UUID, current_user: CurrentUser, db: DBSession):
+async def get_role(role_id: uuid.UUID, current_user: CurrentUser, db: DBSession, _: dict = Depends(require_role("analyst", "clientadmin", "admin", "user", "viewer", "superadmin")),):
     """
     Get role by ID.
     
@@ -401,6 +417,7 @@ async def update_role(
     role_data: RoleUpdate,
     current_user: CurrentSuperuser,
     db: DBSession,
+    _: dict = Depends(require_role("superadmin")),
 ):
     """
     Update role (admin only).
@@ -418,7 +435,7 @@ async def update_role(
 
 
 @router.delete("/roles/{role_id}")
-async def delete_role(role_id: uuid.UUID, current_user: CurrentSuperuser, db: DBSession) -> None:
+async def delete_role(role_id: uuid.UUID, current_user: CurrentSuperuser, db: DBSession, _: dict = Depends(require_role("superadmin")),) -> None:
     """
     Delete role (admin only).
     
@@ -433,7 +450,7 @@ async def delete_role(role_id: uuid.UUID, current_user: CurrentSuperuser, db: DB
 
 # Permission management endpoints
 @router.get("/permissions", response_model=list[PermissionResponse])
-async def list_permissions(current_user: CurrentUser, db: DBSession) -> list:
+async def list_permissions(current_user: CurrentUser, db: DBSession, _: dict = Depends(require_role("analyst", "clientadmin", "admin", "user", "viewer", "superadmin"))) -> list:
     """
     List all permissions.
     
@@ -451,7 +468,7 @@ async def list_permissions(current_user: CurrentUser, db: DBSession) -> list:
     "/permissions", response_model=PermissionResponse, status_code=status.HTTP_201_CREATED
 )
 async def create_permission(
-    permission_data: PermissionCreate, current_user: CurrentSuperuser, db: DBSession
+    permission_data: PermissionCreate, current_user: CurrentSuperuser, db: DBSession, _: dict = Depends(require_role("clientadmin", "superadmin"))
 ):
     """
     Create a new permission (admin only).
@@ -472,6 +489,7 @@ async def upload_user_profile_image(
     current_user: CurrentUser,
     db: DBSession,
     file: UploadFile = File(...),
+    _: dict = Depends(require_role("analyst", "clientadmin", "admin", "user", "superadmin")),
 ):
     if file.content_type not in {"image/jpeg", "image/png", "image/webp"}:
         raise HTTPException(
@@ -485,6 +503,7 @@ async def get_user_profile(
     user_id: UUID,
     current_user: CurrentUser,
     db: DBSession,
+    _: dict = Depends(require_role("analyst", "clientadmin", "admin", "user", "viewer", "superadmin")),
 ):
     return await AuthService.get_user_profile(db, user_id)
 
@@ -493,6 +512,7 @@ async def create_client_profile(
     payload: ProfileCreate,
     client_id: CurrentClientId,
     db: DBSession,
+    _: dict = Depends(require_role("clientadmin", "superadmin")),
 ):
     return await AuthService.create_client_profile(db, client_id, payload)
 
@@ -500,6 +520,7 @@ async def create_client_profile(
 async def get_profiles(
     client_id: CurrentClientId,
     db: DBSession,
+    _: dict = Depends(require_role("clientadmin", "admin", "superadmin")),
 ):
     return await AuthService.get_client_profiles(db, client_id)
 
@@ -509,6 +530,7 @@ async def assign_profile_to_user(
     profile_id: uuid.UUID,
     client_id: CurrentClientId,
     db: DBSession,
+    _: dict = Depends(require_role("clientadmin", "superadmin")),
 ):
     return await AuthService.assign_profile_to_user(db, client_id, user_id, profile_id)
 
@@ -518,6 +540,7 @@ async def get_user_profiles(
     user_id: uuid.UUID,
     client_id: CurrentClientId,
     db: DBSession,
+    _: dict = Depends(require_role("clientadmin", "admin", "superadmin")),
 ):
     return await AuthService.get_user_profiles(db, user_id, client_id)
 
@@ -527,6 +550,7 @@ async def update_client_profile(
     client_id: CurrentClientId,
     profile_id: uuid.UUID,
     db: DBSession,
+    _: dict = Depends(require_role("clientadmin", "superadmin")),
 ):
     return await AuthService.update_profile(db, client_id, profile_id, payload)
 
@@ -535,6 +559,7 @@ async def get_client_profile(
     client_id: CurrentClientId,
     profile_id: uuid.UUID,
     db: DBSession,
+    _: dict = Depends(require_role("clientadmin", "admin", "superadmin")),
 ):
     return await AuthService.get_client_profile_by_id(db, client_id, profile_id)
 
@@ -543,5 +568,6 @@ async def delete_profile(
     profile_id: uuid.UUID,
     client_id: CurrentClientId,
     db: DBSession,
+    _: dict = Depends(require_role("clientadmin", "superadmin")),
 ):
     return await AuthService.delete_profile(db, client_id, profile_id)
