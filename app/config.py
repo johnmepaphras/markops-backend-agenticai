@@ -49,7 +49,7 @@ class Settings(BaseSettings):
 
     # CORS
     cors_origins: str = Field(
-        default="http://localhost:3000,http://localhost:8000,http://localhost:8080,http://localhost:8000/,http://localhost:8080/,localhost:8000/,localhost:8080/",
+        default="http://localhost:3000,http://localhost:8000,http://localhost:8080,https://markops.slikk.ai,https://markopsdev.slikk.ai",
         alias="CORS_ORIGINS",
     )
     cors_credentials: bool = Field(default=True, alias="CORS_CREDENTIALS")
