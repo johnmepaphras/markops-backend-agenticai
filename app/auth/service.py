@@ -415,6 +415,13 @@ class AuthService:
 
         return profiles
 
+    async def get_client_profile_by_id(db: AsyncSession, client_id: uuid.UUID, profile_id: uuid.UUID):
+        data = await db.execute(select(Profile).where(Profile.id == profile_id))
+        profile = data.scalar_one_or_none()
+        if not profile:
+            raise HTTPException(status_code=404, detail="Profile not found")
+        return profile
+
     async def assign_profile_to_user(db: AsyncSession, client_id: uuid.UUID, user_id: uuid.UUID, profile_id: uuid.UUID):
         result = await db.execute(select(User).where(User.id == user_id))
         user = result.scalar_one_or_none()

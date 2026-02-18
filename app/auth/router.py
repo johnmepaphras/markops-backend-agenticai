@@ -530,6 +530,14 @@ async def update_client_profile(
 ):
     return await AuthService.update_profile(db, client_id, profile_id, payload)
 
+@router.get("/profiles/{profile_id}", response_model=None)
+async def get_client_profile(
+    client_id: CurrentClientId,
+    profile_id: uuid.UUID,
+    db: DBSession,
+):
+    return await AuthService.get_client_profile_by_id(db, client_id, profile_id)
+
 @router.delete("/profiles/{profile_id}", response_model=None)
 async def delete_profile(
     profile_id: uuid.UUID,
