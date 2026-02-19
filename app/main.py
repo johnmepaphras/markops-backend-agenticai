@@ -8,7 +8,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 from prometheus_client import make_asgi_app
 
-from app.analytics.cron_service import fetch_google_analytics_data
+from app.analytics.cron_service import fetch_facebook_analytics_data, fetch_google_analytics_data
 from app.config import get_settings
 from app.logging_config import configure_logging, get_logger
 from app.middleware.rate_limit import RateLimitMiddleware
@@ -19,7 +19,6 @@ from app.ai.router import router as ai_router
 from app.analytics.router import router as analytics_router
 from apscheduler.schedulers.asyncio import AsyncIOScheduler
 from apscheduler.triggers.cron import CronTrigger
-from pytz import timezone
 from apscheduler.triggers.interval import IntervalTrigger
 # from app.analytics.router import router as analytics_router
 # from app.dashboard.router import router as dashboard_router
@@ -50,6 +49,12 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
         CronTrigger(hour=0, minute=0, timezone="Asia/Kolkata"),  # Midnight
         id="ga_midnight_job",
         # IntervalTrigger(seconds=60),
+        replace_existing=True,
+    )
+    scheduler.add_job(
+        fetch_facebook_analytics_data,
+        CronTrigger(hour=2, minute=0, timezone="Asia/Kolkata"),  # 1AM
+        id="fa_midnight_job",
         replace_existing=True,
     )
     scheduler.start()

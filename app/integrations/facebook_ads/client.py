@@ -183,6 +183,8 @@ class FacebookAdsClient(BaseIntegration):
 
         insights = account.get_insights(
             fields=[
+                AdsInsights.Field.campaign_id,
+                AdsInsights.Field.campaign_name,
                 AdsInsights.Field.impressions,
                 AdsInsights.Field.clicks,
                 AdsInsights.Field.spend,
@@ -196,8 +198,26 @@ class FacebookAdsClient(BaseIntegration):
             ],
             params=params,
         )
+
+        metrics = []
+
+        for row in insights:
+            metrics.append({
+                "campaign_id": row.get("campaign_id"),
+                "campaign_name": row.get("campaign_name"),
+                "impressions": FacebookAdsClient.to_int(row.get("impressions")),
+                "clicks": FacebookAdsClient.to_int(row.get("clicks")),
+                "cost": FacebookAdsClient.to_float(row.get("spend")),
+                "reach": FacebookAdsClient.to_int(row.get("reach")),
+                "conversions": FacebookAdsClient.to_int(row.get("conversions")),
+                "ctr": FacebookAdsClient.to_float(row.get("ctr")),
+                "cpc": FacebookAdsClient.to_float(row.get("cpc")),
+                "cpm": FacebookAdsClient.to_float(row.get("cpm")),
+            })
+
+        return metrics
         
-        return [dict(insight) for insight in insights]
+        # return [dict(insight) for insight in insights]
 
     async def sync(self, **kwargs) -> None:
         """
@@ -273,3 +293,17 @@ class FacebookAdsClient(BaseIntegration):
         df.columns = [c.lower() for c in df.columns]
 
         return df
+
+    @staticmethod
+    def to_int(value):
+        try:
+            return int(float(value))
+        except (TypeError, ValueError):
+            return 0
+
+    @staticmethod
+    def to_float(value):
+        try:
+            return float(value)
+        except (TypeError, ValueError):
+            return 0.0

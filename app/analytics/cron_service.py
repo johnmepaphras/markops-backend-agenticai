@@ -49,6 +49,26 @@ async def fetch_google_analytics_data():
     except Exception as e:
         logger.error(f"Error in GA cron job: {str(e)}")
 
+async def fetch_facebook_analytics_data():
+    try:
+        print("Running FA fetch at:", datetime.utcnow())
+        start_date, end_date = get_yesterday_dates()
+        #we need to loop through profiles based on the credentials and account_id will be dynamic
+        payload = AnalyticsComputeRequest(
+            source_type ="facebook_ads",
+            metrics = ['ctr', 'cpc', 'roas', 'conversion_rate', 'cac', 'cpm', 'aov'],
+            account_id = "acdfb25c-e2cf-481c-9cb8-cc54f124afe8",
+            filters = {
+                "start_date": start_date,
+                "end_date": end_date,
+            }
+        )
+        await run_analytics(payload)
+        logger.info("Facebook Analytics data fetched successfully")
+
+    except Exception as e:
+        logger.error(f"Error in FA cron job: {str(e)}")
+
 def filter_valid_metrics(df, requested_metrics: list[str]) -> list[str]:
     valid_metrics = []
     available_columns = set(df.columns)
@@ -91,6 +111,7 @@ async def run_analytics(payload: AnalyticsComputeRequest):
             if not valid_metrics:
                 print("No valid metrics to compute.")
                 return {}
+            print(valid_metrics)
             results = service.compute_metrics(df, valid_metrics)
             print('results')
             graphs = service.generate_graphs(df, valid_metrics)
