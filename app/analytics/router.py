@@ -5,9 +5,10 @@ from datetime import date, datetime, timedelta
 from typing import Annotated, Optional
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, File, HTTPException, Query, UploadFile
+from fastapi import APIRouter, Depends, File, HTTPException, Query, UploadFile, Request
 import pandas as pd
 from sqlalchemy.ext.asyncio import AsyncSession
+from app.limiter import limiter
 
 from app.analytics.models import ReportUpload
 from app.analytics.schemas import (
@@ -114,7 +115,9 @@ async def get_filters(
     return await service.get_filters(str(client_id))
 
 @router.get("/campaign/{campaign_id}/{start_date}/{end_date}", response_model=None)
+@limiter.limit("10/minute")
 async def get_campaign(
+    request: Request,
     client_id: CurrentClientId,
     campaign_id: str,
     start_date: str,

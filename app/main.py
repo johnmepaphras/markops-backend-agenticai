@@ -7,7 +7,9 @@ from fastapi import APIRouter, FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 from prometheus_client import make_asgi_app
+from slowapi.errors import RateLimitExceeded
 
+from app.limiter import limiter
 from app.analytics.cron_service import fetch_facebook_analytics_data, fetch_google_analytics_data
 from app.config import get_settings
 from app.logging_config import configure_logging, get_logger
@@ -116,6 +118,12 @@ app.add_middleware(
     allow_methods=settings.cors_methods_list,
     allow_headers=settings.cors_headers_list,
 )
+
+app.state.limiter = limiter
+app.add_exception_handler(RateLimitExceeded, lambda r, e: JSONResponse(
+    status_code=429,
+    content={"detail": "Rate limit exceeded"}
+))
 # app.add_middleware(
 #     CORSMiddleware,
 #     allow_origins=["http://localhost:3000", "http://localhost:8000", "http://localhost:8000/", "localhost:8000", "localhost:8000/", "http://localhost:8080", "http://localhost:8080/", "localhost:8080", "localhost:8080/"],
