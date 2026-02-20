@@ -22,6 +22,7 @@ from app.analytics.service import AnalyticsService
 from app.auth.permissions import CurrentUser, require_role, CurrentClientId
 from app.database import get_db
 from app.dependencies import DBSession
+from app.cache import analytics_cache
 # from app.tasks.sync_tasks import run_analytics_task
 
 router = APIRouter(prefix="/analytics", tags=["analytics"])
@@ -135,7 +136,15 @@ async def get_campaign(
        return await service.get_campaign(str(client_id), campaign_id, start_date, end_date)
     else:
         print('more than one day')
-        return await service.calculate_data_more_than_one_day(str(client_id), campaign_id, start_dt, end_dt)
+        cache_key = f"{client_id}:{campaign_id}:{start_date}:{end_date}"
+
+        # Check cache
+        if cache_key in analytics_cache:
+            print('cached data')
+            return analytics_cache[cache_key]
+        response = await service.calculate_data_more_than_one_day(str(client_id), campaign_id, start_dt, end_dt)
+        analytics_cache[cache_key] = response
+        return response
 
 @router.get("/platforms", response_model=list[PlatformPerformance])
 async def get_platform_performance(

@@ -47,6 +47,7 @@ dependencies = [
     "pyarrow>=23.0.0",
     "apscheduler>=3.11.2",
     "slowapi>=0.1.9",
+    "cachetools>=6.2.4",
 ]
 
 [project.optional-dependencies]
