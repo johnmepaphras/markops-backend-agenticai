@@ -1,7 +1,7 @@
 """API router for analytics endpoints."""
 
 import os
-from datetime import date, timedelta
+from datetime import date, datetime, timedelta
 from typing import Annotated, Optional
 from uuid import UUID
 
@@ -125,8 +125,14 @@ async def get_campaign(
     """
     Return Campaign Based On ID
     """
-       
-    return await service.get_campaign(str(client_id), campaign_id, start_date, end_date)
+    start_dt = datetime.strptime(start_date, "%Y-%m-%d").date()
+    end_dt = datetime.strptime(end_date, "%Y-%m-%d").date()
+    if start_dt == end_dt:
+       print('same day')
+       return await service.get_campaign(str(client_id), campaign_id, start_date, end_date)
+    else:
+        print('more than one day')
+        return await service.calculate_data_more_than_one_day(str(client_id), campaign_id, start_dt, end_dt)
 
 @router.get("/platforms", response_model=list[PlatformPerformance])
 async def get_platform_performance(

@@ -46,14 +46,15 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
     )
     scheduler.add_job(
         fetch_google_analytics_data,
+        #IntervalTrigger(seconds=60),
         CronTrigger(hour=0, minute=0, timezone="Asia/Kolkata"),  # Midnight
         id="ga_midnight_job",
-        # IntervalTrigger(seconds=60),
         replace_existing=True,
     )
     scheduler.add_job(
         fetch_facebook_analytics_data,
-        CronTrigger(hour=2, minute=0, timezone="Asia/Kolkata"),  # 1AM
+        #IntervalTrigger(seconds=60),
+        CronTrigger(hour=2, minute=0, timezone="Asia/Kolkata"),  # 2AM
         id="fa_midnight_job",
         replace_existing=True,
     )

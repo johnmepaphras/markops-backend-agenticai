@@ -10,7 +10,7 @@ from fastapi import HTTPException, UploadFile
 import numpy as np
 import pandas as pd
 import polars as pl
-from sqlalchemy import delete, insert, select
+from sqlalchemy import Date, cast, delete, insert, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.exc import SQLAlchemyError
 from uuid import UUID
@@ -959,6 +959,18 @@ class AnalyticsService:
 
             summary_metrics = MetricsCalculator.calculate_summary_metrics(campaign_df)
 
+            valid_metrics = AnalyticsService.filter_valid_metrics(df, request.metrics)
+            results = {}
+            if valid_metrics:
+                results = AnalyticsService.compute_metrics(self, campaign_df, valid_metrics)
+            else:
+                print("No valid metrics to compute. Skipping metric calculation.")
+
+            combined_metrics = {
+                **summary_metrics,
+                **results
+            }
+
             graphs = AnalyticsService.generate_campaign_graphs(campaign_df)
 
             file_name = f"{request.source_type}{campaign_id}"
@@ -976,17 +988,44 @@ class AnalyticsService:
                 "row_count": len(campaign_df),
             }
 
-            
+            required_cols = [
+                "date", #optional google
+                "impressions",
+                "clicks",
+                "cost",
+                "conversions",
+                "conversions_value", #optional google
+                "reach", #optional fb
+                "cpc",
+                "ctr",
+                "cpm", #optional fb
+            ]
+
+            available_cols = [col for col in required_cols if col in campaign_df.columns]
+
+            if available_cols:
+                df_for_json = campaign_df.select(available_cols)
+
+                if "date" in df_for_json.columns:
+                    df_for_json = df_for_json.with_columns(
+                        pl.col("date").cast(pl.Utf8)
+                    )
+
+                raw_data = df_for_json.to_dicts()
+            else:
+                raw_data = []
+           
             campaign_record = CampaignAnalytics(
                 id=uuid.uuid4(),
                 analytics_request_id=request.id,
                 client_id = request.account_id,
                 campaign_id=str(campaign_id),
                 campaign_name=campaign_name,
-                metrics=summary_metrics,
+                metrics=combined_metrics,
                 graphs=graphs,
                 filters=request.filters or {},
                 file_info=file_info,
+                raw_data=raw_data,
             )
 
             self.session.add(campaign_record)
@@ -1023,6 +1062,62 @@ class AnalyticsService:
             raise HTTPException(status_code=404, detail="Campaign not found")
 
         return campaign
+    
+    async def calculate_data_more_than_one_day(self, client_id: str, campaign_id: str, start_dt: date, end_dt: date):
+        stmt = (
+        select(CampaignAnalytics)
+            .where(
+                CampaignAnalytics.client_id == client_id,
+                CampaignAnalytics.campaign_id == campaign_id,
+                cast(CampaignAnalytics.filters["start_date"].astext, Date) >= start_dt,
+                cast(CampaignAnalytics.filters["end_date"].astext, Date) <= end_dt,
+            )
+        )
+
+        result = await self.session.execute(stmt)
+        campaigns = result.scalars().all()
+
+        if not campaigns:
+            return {}
+        
+        all_raw_data = []
+
+        for row in campaigns:
+            if row.raw_data:
+                if isinstance(row.raw_data, list):
+                    all_raw_data.extend(row.raw_data)
+                else:
+                    all_raw_data.append(row.raw_data)
+
+        if not all_raw_data:
+            return {}
+
+        df = pd.DataFrame(all_raw_data)
+
+        metrics = ['ctr', 'cpc', 'roas', 'conversion_rate', 'cac', 'cpm', 'aov']
+        valid_metrics = AnalyticsService.filter_valid_metrics(df, metrics)
+        results = {}
+        if valid_metrics:
+            results = AnalyticsService.compute_metrics(self, df, valid_metrics)
+        else:
+            print("No valid metrics to compute. Skipping metric calculation.")
+
+        graphs = AnalyticsService.generate_graphs(self, df, valid_metrics)
+        summary_metrics = MetricsCalculator.calculate_summary_metrics(df)
+        combined_metrics = {
+            **summary_metrics,
+            **results
+        }
+        return {
+            "client_id": client_id,
+            "campaign_id": campaign_id,
+            "metrics": combined_metrics,
+            "graphs": graphs,
+            "filters": {
+                "start_date": start_dt,
+                "end_date": end_dt
+            }
+        }
 
     async def get_dashboard(self, client_id: str, source_type: Optional[str] = None, start_date: Optional[str] = None, end_date: Optional[str] = None):
         try:
@@ -1183,4 +1278,28 @@ class AnalyticsService:
         ]
 
         return campaigns
+    
+    @staticmethod
+    def filter_valid_metrics(df, requested_metrics: list[str]) -> list[str]:
+        valid_metrics = []
+        available_columns = set(df.columns)
+
+        for metric in requested_metrics:
+            metric_config = METRIC_REGISTRY.get(metric)
+
+            if not metric_config:
+                print(f"Metric '{metric}' not registered. Skipping.")
+                continue
+
+            required_columns = set(metric_config["requires"])
+
+            if required_columns.issubset(available_columns):
+                valid_metrics.append(metric)
+            else:
+                missing = required_columns - available_columns
+                print(
+                    f"Skipping metric '{metric}' — missing columns: {missing}"
+                )
+
+        return valid_metrics
 

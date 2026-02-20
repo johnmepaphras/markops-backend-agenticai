@@ -171,4 +171,5 @@ class CampaignAnalytics(Base):
     graphs = Column(JSONB, nullable=True)
     filters = Column(JSONB, nullable=True)
     file_info = Column(JSONB, nullable=True)
+    raw_data = Column(JSONB, nullable=True)
     created_at = Column(DateTime, default=func.now())
