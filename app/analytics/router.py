@@ -1,13 +1,14 @@
 """API router for analytics endpoints."""
 
 import os
-from datetime import date, timedelta
+from datetime import date, datetime, timedelta
 from typing import Annotated, Optional
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, File, HTTPException, Query, UploadFile
+from fastapi import APIRouter, Depends, File, HTTPException, Query, UploadFile, Request
 import pandas as pd
 from sqlalchemy.ext.asyncio import AsyncSession
+from app.limiter import limiter
 
 from app.analytics.models import ReportUpload
 from app.analytics.schemas import (
@@ -21,6 +22,7 @@ from app.analytics.service import AnalyticsService
 from app.auth.permissions import CurrentUser, require_role, CurrentClientId
 from app.database import get_db
 from app.dependencies import DBSession
+from app.cache import analytics_cache
 # from app.tasks.sync_tasks import run_analytics_task
 
 router = APIRouter(prefix="/analytics", tags=["analytics"])
@@ -114,7 +116,9 @@ async def get_filters(
     return await service.get_filters(str(client_id))
 
 @router.get("/campaign/{campaign_id}/{start_date}/{end_date}", response_model=None)
+@limiter.limit("10/minute")
 async def get_campaign(
+    request: Request,
     client_id: CurrentClientId,
     campaign_id: str,
     start_date: str,
@@ -125,8 +129,22 @@ async def get_campaign(
     """
     Return Campaign Based On ID
     """
-       
-    return await service.get_campaign(str(client_id), campaign_id, start_date, end_date)
+    start_dt = datetime.strptime(start_date, "%Y-%m-%d").date()
+    end_dt = datetime.strptime(end_date, "%Y-%m-%d").date()
+    if start_dt == end_dt:
+       print('same day')
+       return await service.get_campaign(str(client_id), campaign_id, start_date, end_date)
+    else:
+        print('more than one day')
+        cache_key = f"{client_id}:{campaign_id}:{start_date}:{end_date}"
+
+        # Check cache
+        if cache_key in analytics_cache:
+            print('cached data')
+            return analytics_cache[cache_key]
+        response = await service.calculate_data_more_than_one_day(str(client_id), campaign_id, start_dt, end_dt)
+        analytics_cache[cache_key] = response
+        return response
 
 @router.get("/platforms", response_model=list[PlatformPerformance])
 async def get_platform_performance(
