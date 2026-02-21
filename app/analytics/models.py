@@ -167,6 +167,7 @@ class CampaignAnalytics(Base):
     client_id = Column(String, nullable=False)
     campaign_id = Column(String, nullable=False)
     campaign_name = Column(String, nullable=True)
+    source_type = Column(String, nullable=True)
     metrics = Column(JSONB, nullable=True)
     graphs = Column(JSONB, nullable=True)
     filters = Column(JSONB, nullable=True)

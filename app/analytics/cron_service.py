@@ -108,19 +108,18 @@ async def run_analytics(payload: AnalyticsComputeRequest):
             print(6)
             df = service.apply_filters(df, request.filters)
             valid_metrics = filter_valid_metrics(df, request.metrics)
-            if not valid_metrics:
-                print("No valid metrics to compute.")
-                return {}
-            print(valid_metrics)
-            results = service.compute_metrics(df, valid_metrics)
-            print('results')
+            if valid_metrics:
+                results = service.compute_metrics(df, valid_metrics)
+                print('results')
+                await service.store_results(request.id, results)
+                print('stored results')
+            else:
+                print("No valid metrics to compute. Skipping metric calculation.")
             graphs = service.generate_graphs(df, valid_metrics)
             print('graphs')
             summary_metrics = MetricsCalculator.calculate_summary_metrics(df)
             print('summary_metrics')
 
-            await service.store_results(request.id, results)
-            print('stored results')
             await service.store_graphs(request.id, graphs)
             print('stored graphs')
             await service.store_results(request.id, summary_metrics)
