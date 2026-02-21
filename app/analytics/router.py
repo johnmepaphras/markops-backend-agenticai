@@ -88,6 +88,7 @@ async def get_campaign_performance(
     # campaign_ids: list[str] | None = Query(None, description="Filter by campaign IDs"),
     # sources: list[str] | None = Query(None, description="Filter by sources"),
     client_id: CurrentClientId,
+    source_type: Optional[str] = Query(None),
     service: AnalyticsService = Depends(get_analytics_service),
     _: dict = Depends(require_role("analyst", "clientadmin", "admin", "user", "viewer", "superadmin")),
 ) -> list[CampaignPerformance]:
@@ -101,7 +102,7 @@ async def get_campaign_performance(
     # if not start_date:
     #     start_date = end_date - timedelta(days=30)
         
-    return await service.get_campaign_list(str(client_id))
+    return await service.get_campaign_list(str(client_id), source_type)
 
 @router.get("/filters", response_model=None)
 async def get_filters(

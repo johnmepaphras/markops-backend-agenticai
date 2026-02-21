@@ -1021,6 +1021,7 @@ class AnalyticsService:
                 client_id = request.account_id,
                 campaign_id=str(campaign_id),
                 campaign_name=campaign_name,
+                source_type=request.source_type,
                 metrics=combined_metrics,
                 graphs=graphs,
                 filters=request.filters or {},
@@ -1059,7 +1060,7 @@ class AnalyticsService:
         campaign = data.scalar_one_or_none()
 
         if not campaign:
-            raise HTTPException(status_code=404, detail="Campaign not found")
+            raise HTTPException(status_code=404, detail="No Data Found")
 
         return campaign
     
@@ -1111,6 +1112,8 @@ class AnalyticsService:
         return {
             "client_id": client_id,
             "campaign_id": campaign_id,
+            "campaign_name": campaigns[0].campaign_name,
+            "source_type": campaigns[0].source_type,
             "metrics": combined_metrics,
             "graphs": graphs,
             "filters": {
@@ -1258,13 +1261,19 @@ class AnalyticsService:
 
         return graphs
 
-    async def get_campaign_list(self, client_id: str):
+    async def get_campaign_list(self, client_id: str, source_type: Optional[str] = None):
 
         stmt = select(
             CampaignAnalytics.campaign_id,
             CampaignAnalytics.campaign_name,
-            CampaignAnalytics.filters
+            CampaignAnalytics.filters,
+            CampaignAnalytics.source_type
         ).where(CampaignAnalytics.client_id == client_id)
+
+        if source_type:
+            stmt = stmt.where(
+                CampaignAnalytics.source_type == source_type
+            )
 
         result = await self.session.execute(stmt)
 
@@ -1272,6 +1281,7 @@ class AnalyticsService:
             {
                 "campaign_id": row.campaign_id,
                 "campaign_name": row.campaign_name,
+                "source_type": row.source_type,
                 "filters": row.filters,
             }
             for row in result.all()
