@@ -119,6 +119,7 @@ class AnalyticsComputeRequest(BaseModel):
     source_id: Optional[int] = None
     account_id: Optional[str] = None
     filters: Optional[AnalyticsFilters] = None
+    credentials: dict | None = None
 
 
 class AnalyticsResponse(BaseModel):

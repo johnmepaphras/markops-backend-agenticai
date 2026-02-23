@@ -21,13 +21,13 @@ settings = get_settings()
 class FacebookAdsClient(BaseIntegration):
     """Client for Facebook Ads API integration."""
 
-    def __init__(self):
+    def __init__(self, credentials: dict):
         """Initialize Facebook Ads client."""
         super().__init__(
-            api_key=settings.facebook_access_token,
+            api_key=credentials["FACEBOOK_ACCESS_TOKEN"],
         )
-        self.app_id = settings.facebook_app_id
-        self.app_secret = settings.facebook_app_secret
+        self.app_id = credentials["FACEBOOK_APP_ID"]
+        self.app_secret = credentials["FACEBOOK_APP_SECRET"]
         self.api: FacebookAdsApi | None = None
 
     async def authenticate(self) -> bool:

@@ -42,13 +42,13 @@ class AnalyticsService:
     def __init__(
         self,
         session: AsyncSession,
-        facebook_client: FacebookAdsClient | None = None,
-        google_ads_client: GoogleAdsClient | None = None,
+        # facebook_client: FacebookAdsClient | None = None,
+        # google_ads_client: GoogleAdsClient | None = None,
         semrush_client: SEMrushClient | None = None,
     ):
         self.session = session
-        self.facebook_client = facebook_client or FacebookAdsClient()
-        self.google_ads_client = google_ads_client or GoogleAdsClient()
+        # self.facebook_client = facebook_client or FacebookAdsClient()
+        # self.google_ads_client = google_ads_client or GoogleAdsClient()
         self.semrush_client = semrush_client or SEMrushClient()
         self.calculator = MetricsCalculator()
 
