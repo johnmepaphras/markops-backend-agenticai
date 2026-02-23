@@ -16,7 +16,7 @@ from sqlalchemy.exc import SQLAlchemyError
 from uuid import UUID
 
 from app.analytics.metric_registry import METRIC_REGISTRY
-from app.analytics.models import AnalyticsGraph, AnalyticsRequest, AnalyticsResult, CampaignAnalytics, ReportUpload
+from app.analytics.models import AnalyticsGraph, AnalyticsRequest, AnalyticsResult, AnalyticsRetryLog, CampaignAnalytics, ReportUpload
 from app.analytics.processors.metrics import MetricsCalculator
 from app.analytics.schemas import (
     CampaignPerformance,
@@ -1312,4 +1312,13 @@ class AnalyticsService:
                 )
 
         return valid_metrics
+    
+    async def log_retry_attempt(self, request_id, attempt, error):
+        retry_log = AnalyticsRetryLog(
+            request_id=request_id,
+            attempt_number=attempt,
+            error_message=error
+        )
+        self.session.add(retry_log)
+        await self.session.commit()
 

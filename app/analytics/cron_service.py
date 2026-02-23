@@ -1,3 +1,4 @@
+import asyncio
 import os
 import logging
 from datetime import datetime, timedelta
@@ -25,6 +26,9 @@ logger = logging.getLogger(__name__)
 settings = get_settings()
 
 IST = pytz.timezone("Asia/Kolkata")
+
+MAX_RETRIES = 3
+RETRY_DELAY = 5  # seconds
 
 def get_yesterday_dates():
     now = datetime.now(IST)
@@ -165,39 +169,59 @@ async def run_analytics(payload: AnalyticsComputeRequest):
         request_id = await service.create_analytics_request(payload)
         request = await service.get_request(request_id)
         print(3)
-        await service.update_status(request, "RUNNING")
-        print(4)
-        try:
-            credentials = payload.credentials
-            df = await resolve_source(request, credentials)
-            print(5)
-            df = normalize_columns(df)
-            print('after normalize column')
-            print(6)
-            df = service.apply_filters(df, request.filters)
-            valid_metrics = filter_valid_metrics(df, request.metrics)
-            if valid_metrics:
-                results = service.compute_metrics(df, valid_metrics)
-                print('results')
-                await service.store_results(request.id, results)
-                print('stored results')
-            else:
-                print("No valid metrics to compute. Skipping metric calculation.")
-            graphs = service.generate_graphs(df, valid_metrics)
-            print('graphs')
-            summary_metrics = MetricsCalculator.calculate_summary_metrics(df)
-            print('summary_metrics')
+        attempt = 0
+        last_exception = None
+        while attempt < MAX_RETRIES:
+            try:
+                attempt += 1
+                print(f"Attempt {attempt} started")
+                await service.update_status(request, "RUNNING")
+                print(4)
+                credentials = payload.credentials
+                df = await resolve_source(request, credentials)
+                print(5)
+                df = normalize_columns(df)
+                print('after normalize column')
+                print(6)
+                df = service.apply_filters(df, request.filters)
+                valid_metrics = filter_valid_metrics(df, request.metrics)
+                if valid_metrics:
+                    results = service.compute_metrics(df, valid_metrics)
+                    print('results')
+                    await service.store_results(request.id, results)
+                    print('stored results')
+                else:
+                    print("No valid metrics to compute. Skipping metric calculation.")
+                graphs = service.generate_graphs(df, valid_metrics)
+                print('graphs')
+                summary_metrics = MetricsCalculator.calculate_summary_metrics(df)
+                print('summary_metrics')
 
-            await service.store_graphs(request.id, graphs)
-            print('stored graphs')
-            await service.store_results(request.id, summary_metrics)
-            print('stored summary_metrics')
-            print('Campaign Level Data Analytics')
-            await service.process_and_store_campaigns(df, request)
-            await service.update_status(request, "COMPLETED")
+                await service.store_graphs(request.id, graphs)
+                print('stored graphs')
+                await service.store_results(request.id, summary_metrics)
+                print('stored summary_metrics')
+                print('Campaign Level Data Analytics')
+                await service.process_and_store_campaigns(df, request)
+                await service.update_status(request, "COMPLETED")
+                return
 
-        except Exception as e:
-            await service.fail_request(request.id, str(e))
+            except Exception as e:
+                last_exception = e
+                print(f"Attempt {attempt} failed: {str(e)}")
+
+                # Store intermediate failure log
+                await service.log_retry_attempt(
+                    request.id,
+                    attempt,
+                    str(e)
+                )
+
+                if attempt < MAX_RETRIES:
+                    await asyncio.sleep(RETRY_DELAY)  # optional delay before retry
+                else:
+                    break
+        await service.fail_request(request.id, str(e))
 
 async def resolve_source(request, credentials: dict):
     async with AsyncSessionLocal() as session:
