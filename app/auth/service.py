@@ -366,6 +366,7 @@ class AuthService:
         }
     
     #profile
+    @staticmethod
     async def create_client_profile(db: AsyncSession, client_id: uuid.UUID, profile_data: ProfileCreate):
         profile = Profile(
             name=profile_data.name,
@@ -379,12 +380,14 @@ class AuthService:
         await db.refresh(profile)
         return profile
 
+    @staticmethod
     async def update_profile(db: AsyncSession, client_id: uuid.UUID, profile_id: uuid.UUID, payload: ProfileUpdate):
-        data = await db.execute(select(Profile).where(Profile.id == profile_id))
+        data = await db.execute(
+            select(Profile).where(Profile.id == profile_id, Profile.client_id == client_id)
+        )
         profile = data.scalar_one_or_none()
         if not profile:
             raise HTTPException(status_code=404, detail="Profile not found")
-        #need to add client logic
 
         update_data = payload.model_dump(exclude_unset=True)
 
@@ -396,32 +399,38 @@ class AuthService:
 
         return profile
     
+    @staticmethod
     async def delete_profile(db: AsyncSession, client_id: uuid.UUID, profile_id: uuid.UUID):
-        data = await db.execute(select(Profile).where(Profile.id == profile_id))
+        data = await db.execute(
+            select(Profile).where(Profile.id == profile_id, Profile.client_id == client_id)
+        )
         profile = data.scalar_one_or_none()
         if not profile:
             raise HTTPException(status_code=404, detail="Profile not found")
-        #need to add client logic
 
         await db.delete(profile)
         await db.commit()
 
         return {"id": profile_id, "message": "Profile deleted successfully"}
         
-
+    @staticmethod
     async def get_client_profiles(db: AsyncSession, client_id: uuid.UUID):
         result = await db.execute(select(Profile).where(Profile.client_id == client_id))
         profiles = list(result.scalars().all())
 
         return profiles
 
+    @staticmethod
     async def get_client_profile_by_id(db: AsyncSession, client_id: uuid.UUID, profile_id: uuid.UUID):
-        data = await db.execute(select(Profile).where(Profile.id == profile_id))
+        data = await db.execute(
+            select(Profile).where(Profile.id == profile_id, Profile.client_id == client_id)
+        )
         profile = data.scalar_one_or_none()
         if not profile:
             raise HTTPException(status_code=404, detail="Profile not found")
         return profile
 
+    @staticmethod
     async def assign_profile_to_user(db: AsyncSession, client_id: uuid.UUID, user_id: uuid.UUID, profile_id: uuid.UUID):
         result = await db.execute(select(User).where(User.id == user_id))
         user = result.scalar_one_or_none()
@@ -432,8 +441,8 @@ class AuthService:
             raise HTTPException(status_code=404, detail="User or Profile not found")
 
         # Ensure same client
-        # if user.client_id != client_id or profile.client_id != client_id:
-        #     raise HTTPException(status_code=403, detail="Cross-client access denied")
+        if user.client_id != client_id or profile.client_id != client_id:
+             raise HTTPException(status_code=403, detail="Cross-client access denied")
 
         user.profiles.append(profile)
 
@@ -441,6 +450,7 @@ class AuthService:
 
         return {"message": "Profile assigned successfully"}
 
+    @staticmethod
     async def get_user_profiles(db: AsyncSession, user_id: uuid.UUID, client_id: uuid.UUID):
         result = await db.execute(select(User).where(User.id == user_id))
         user = result.scalar_one_or_none()

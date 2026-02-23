@@ -10,6 +10,7 @@ from tenacity import (
     retry_if_exception_type,
     stop_after_attempt,
     wait_exponential,
+    before_sleep_log,
 )
 
 from app.logging_config import get_logger
@@ -21,19 +22,20 @@ T = TypeVar("T")
 
 class IntegrationError(Exception):
     """Base exception for integration errors."""
-
     pass
 
 
 class RateLimitError(IntegrationError):
     """Exception raised when rate limit is exceeded."""
-
     pass
 
 
 class AuthenticationError(IntegrationError):
     """Exception raised when authentication fails."""
+    pass
 
+class TransientError(IntegrationError):
+    """Exception for transient errors that should be retried."""
     pass
 
 
@@ -118,9 +120,10 @@ class BaseIntegration(ABC):
         return headers
 
     @retry(
-        retry=retry_if_exception_type((httpx.HTTPError, RateLimitError)),
-        stop=stop_after_attempt(3),
-        wait=wait_exponential(multiplier=1, min=2, max=10),
+        retry=retry_if_exception_type((httpx.HTTPError, RateLimitError, TransientError)),
+        stop=stop_after_attempt(5),
+        wait=wait_exponential(multiplier=1, min=2, max=30),
+        before_sleep=before_sleep_log(logger, "WARNING"),
     )
     async def _make_request(
         self,
@@ -165,8 +168,16 @@ class BaseIntegration(ABC):
                     integration=self.__class__.__name__,
                     retry_after=retry_after,
                 )
-                await asyncio.sleep(retry_after)
-                raise RateLimitError("Rate limit exceeded")
+                raise RateLimitError(f"Rate limit exceeded. Retry after {retry_after}s")
+
+            # Handle transient server errors
+            if response.status_code in [500, 502, 503, 504]:
+                logger.warning(
+                    "transient_server_error",
+                    integration=self.__class__.__name__,
+                    status_code=response.status_code,
+                )
+                raise TransientError(f"Server error: {response.status_code}")
 
             # Handle authentication errors
             if response.status_code == 401:

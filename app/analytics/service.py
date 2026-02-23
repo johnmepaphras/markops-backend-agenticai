@@ -1,10 +1,13 @@
 """Service for analytics data aggregation and processing."""
 
 import os
+import asyncio
 from datetime import date, datetime, timedelta
-from typing import Any, Optional
+from typing import Any, Optional, List, Dict
 import uuid
 import warnings
+import anyio
+import json
 
 from fastapi import HTTPException, UploadFile
 import numpy as np
@@ -16,7 +19,7 @@ from sqlalchemy.exc import SQLAlchemyError
 from uuid import UUID
 
 from app.analytics.metric_registry import METRIC_REGISTRY
-from app.analytics.models import AnalyticsGraph, AnalyticsRequest, AnalyticsResult, CampaignAnalytics, ReportUpload
+from app.analytics.models import AnalyticsGraph, AnalyticsRequest, AnalyticsResult, CampaignAnalytics, ReportUpload, MarketingMetric
 from app.analytics.processors.metrics import MetricsCalculator
 from app.analytics.schemas import (
     CampaignPerformance,
@@ -32,6 +35,7 @@ from app.integrations.google_ads.client import GoogleAdsClient
 from app.integrations.semrush.client import SEMrushClient
 from app.logging_config import get_logger
 from app.utils.blob_storage import upload_file_to_blob
+from app.cache import analytics_cache
 
 logger = get_logger(__name__)
 
@@ -56,1260 +60,345 @@ class AnalyticsService:
         self, start_date: date, end_date: date
     ) -> DashboardMetrics:
         """
-        Get aggregated metrics for the dashboard.
-        
-        Args:
-            start_date: Start date for metrics
-            end_date: End date for metrics
-            
-        Returns:
-            DashboardMetrics object
+        Get aggregated metrics for the dashboard, optimized with single-query fetch and caching.
         """
-        # Fetch data from all sources (mocked for now as we don't have live API keys)
-        # In a real scenario, we would call:
-        # fb_data = await self.facebook_client.get_insights(...)
-        # google_data = await self.google_ads_client.get_performance(...)
+        # Check cache first
+        cache_key = f"dashboard:{start_date}:{end_date}"
+        if cache_key in analytics_cache:
+            logger.info("dashboard_metrics_cache_hit", key=cache_key)
+            return DashboardMetrics(**analytics_cache[cache_key])
+
+        duration = end_date - start_date
+        prev_start = start_date - timedelta(days=1) - duration
         
-        # For now, we'll fetch from our local database where sync tasks have stored data
-        # But since we haven't implemented the sync storage yet, let's use a placeholder 
-        # that would normally query the MarketingMetric model
-        
-        # TODO: Replace with actual database query once sync is fully connected
-        raw_metrics = await self._fetch_metrics_from_db(start_date, end_date)
+        # Fetch data for both periods in a single query
+        raw_metrics = await self._fetch_metrics_from_db(prev_start, end_date)
         
         if not raw_metrics:
             return DashboardMetrics(
-                total_spend=0.0,
-                total_revenue=0.0,
-                total_conversions=0.0,
-                total_clicks=0,
-                total_impressions=0,
-                ctr=0.0,
-                cpc=0.0,
-                cpm=0.0,
-                conversion_rate=0.0,
-                cpa=0.0,
-                roas=0.0,
-                aov=0.0,
-                cac=0.0,
+                total_spend=0.0, total_revenue=0.0, total_conversions=0.0,
+                total_clicks=0, total_impressions=0, ctr=0.0, cpc=0.0, cpm=0.0,
+                conversion_rate=0.0, cpa=0.0, roas=0.0, aov=0.0, cac=0.0,
             )
 
-        # Convert to Polars DataFrame for processing
-        df = pl.DataFrame([m.model_dump() for m in raw_metrics])
-        
-        # Aggregate totals
-        totals = df.select([
-            pl.col("cost").sum().alias("spend"),
-            pl.col("revenue").sum(),
-            pl.col("conversions").sum(),
-            pl.col("clicks").sum(),
-            pl.col("impressions").sum(),
-        ]).to_dicts()[0]
-        
-        # Calculate derived metrics
-        ctr = self.calculator.calculate_ctr(totals["impressions"], totals["clicks"])
-        cpc = self.calculator.calculate_cpc(totals["spend"], totals["clicks"])
-        cpm = self.calculator.calculate_cpm(totals["spend"], totals["impressions"])
-        conversion_rate = self.calculator.calculate_conversion_rate(totals["conversions"], totals["clicks"])
-        
-        roas = self.calculator.calculate_roas(totals["revenue"], totals["spend"])
-        cac = self.calculator.calculate_cac(totals["spend"], totals["conversions"])
-        cpa = cac  # In this context we treat them as same
-        aov = self.calculator.calculate_aov(totals["revenue"], totals["conversions"])
-        
-        # Calculate comparison with previous period
-        # Previous period is the same duration immediately preceding the current period
-        duration = end_date - start_date
-        previous_end = start_date - timedelta(days=1)
-        previous_start = previous_end - duration
-        
-        # Filter data for previous period from the wider fetched range
-        # Note: We need to ensure we fetched enough data.
-        # Ideally, we should have fetched [previous_start, end_date] initially.
-        # Let's refactor to fetch the needed range now.
-        
-        # We need to re-fetch to ensure we have the previous period data
-        # Optimize: In a real app we'd fetch once with the wider range
-        raw_metrics_prev = await self._fetch_metrics_from_db(previous_start, previous_end)
-        
-        comparison = None
-        if raw_metrics_prev:
-             df_prev = pl.DataFrame([m.model_dump() for m in raw_metrics_prev])
-             
-             # Calculate previous aggregation
-             prev_totals = df_prev.select([
+        def _process():
+            df = pl.DataFrame([m.model_dump() for m in raw_metrics])
+            
+            # Split into current and previous
+            curr_df = df.filter(pl.col("date") >= start_date)
+            prev_df = df.filter(pl.col("date") < start_date)
+            
+            curr_totals = curr_df.select([
                 pl.col("cost").sum().alias("spend"),
                 pl.col("revenue").sum(),
                 pl.col("conversions").sum(),
                 pl.col("clicks").sum(),
                 pl.col("impressions").sum(),
-             ]).to_dicts()[0]
-             
-             comparison = {}
-             # Compare correct fields
-             metrics_map = {
-                 "spend": "spend",
-                 "revenue": "revenue",
-                 "conversions": "conversions",
-                 "clicks": "clicks",
-                 "impressions": "impressions"
-             }
-             
-             for metric_name, key in metrics_map.items():
-                 curr_val = totals[key]
-                 prev_val = prev_totals[key]
-                 
-                 change = curr_val - prev_val
-                 pct = (change / prev_val * 100) if prev_val != 0 else 0.0
-                 
-                 comparison[metric_name] = {
-                     "value": prev_val,
-                     "change": change,
-                     "percentage": pct
-                 }
-
-        return DashboardMetrics(
-            total_spend=totals["spend"],
-            total_revenue=totals["revenue"],
-            total_conversions=totals["conversions"],
-            total_clicks=totals["clicks"],
-            total_impressions=totals["impressions"],
-            ctr=ctr,
-            cpc=cpc,
-            cpm=cpm,
-            conversion_rate=conversion_rate,
-            cpa=cpa,
-            roas=roas,
-            aov=aov,
-            cac=cac,
-            previous_period_comparison=comparison
-        )
-
-    async def get_trend_data(
-        self, start_date: date, end_date: date, interval: str = "day"
-    ) -> TrendData:
-        """
-        Get time-series trend data.
-        
-        Args:
-            start_date: Start date
-            end_date: End date
-            interval: Aggregation interval (day, week, month)
+            ]).to_dicts()[0] if not curr_df.is_empty() else None
             
-        Returns:
-            TrendData object
-        """
-        raw_metrics = await self._fetch_metrics_from_db(start_date, end_date)
+            prev_totals = prev_df.select([
+                pl.col("cost").sum().alias("spend"),
+                pl.col("revenue").sum(),
+                pl.col("conversions").sum(),
+                pl.col("clicks").sum(),
+                pl.col("impressions").sum(),
+            ]).to_dicts()[0] if not prev_df.is_empty() else None
+            
+            return curr_totals, prev_totals
+
+        totals, prev_totals = await asyncio.to_thread(_process)
         
+        if not totals:
+             return DashboardMetrics(total_spend=0.0, total_revenue=0.0, total_conversions=0.0, total_clicks=0, total_impressions=0, ctr=0.0, cpc=0.0, cpm=0.0, conversion_rate=0.0, cpa=0.0, roas=0.0, aov=0.0, cac=0.0)
+
+        # Calculate derived metrics
+        ctr = self.calculator.calculate_ctr(totals["impressions"], totals["clicks"])
+        cpc = self.calculator.calculate_cpc(totals["spend"], totals["clicks"])
+        cpm = self.calculator.calculate_cpm(totals["spend"], totals["impressions"])
+        conversion_rate = self.calculator.calculate_conversion_rate(totals["conversions"], totals["clicks"])
+        roas = self.calculator.calculate_roas(totals["revenue"], totals["spend"])
+        cac = self.calculator.calculate_cac(totals["spend"], totals["conversions"])
+        aov = self.calculator.calculate_aov(totals["revenue"], totals["conversions"])
+        
+        comparison = None
+        if prev_totals:
+             comparison = {}
+             metrics_map = {"spend": "spend", "revenue": "revenue", "conversions": "conversions", "clicks": "clicks", "impressions": "impressions"}
+             for metric_name, key in metrics_map.items():
+                 curr_val, prev_val = totals[key], prev_totals[key]
+                 pct = (curr_val - prev_val) / prev_val * 100 if prev_val != 0 else 0.0
+                 comparison[metric_name] = {"value": prev_val, "change": curr_val - prev_val, "percentage": pct}
+
+        result = DashboardMetrics(
+            total_spend=totals["spend"], total_revenue=totals["revenue"], total_conversions=totals["conversions"],
+            total_clicks=totals["clicks"], total_impressions=totals["impressions"], ctr=ctr, cpc=cpc, cpm=cpm,
+            conversion_rate=conversion_rate, cpa=cac, roas=roas, aov=aov, cac=cac, previous_period_comparison=comparison
+        )
+        
+        # Cache result
+        analytics_cache[cache_key] = result.model_dump()
+        return result
+
+    async def get_trend_data(self, start_date: date, end_date: date, interval: str = "day") -> TrendData:
+        raw_metrics = await self._fetch_metrics_from_db(start_date, end_date)
         if not raw_metrics:
             return TrendData(interval=interval, data=[])
-            
-        df = pl.DataFrame([m.model_dump() for m in raw_metrics])
-        
-        # Aggregate by period
-        if interval == "week":
-            df = df.with_columns(pl.col("date").dt.truncate("1w").alias("period"))
-            upsample_interval = "1w"
-        elif interval == "month":
-            df = df.with_columns(pl.col("date").dt.truncate("1mo").alias("period"))
-            upsample_interval = "1mo"
-        else:
-            df = df.with_columns(pl.col("date").alias("period"))
-            upsample_interval = "1d"
-            
-        aggregated = df.group_by("period").agg([
-            pl.col("cost").sum().alias("spend"),
-            pl.col("revenue").sum(),
-            pl.col("conversions").sum(),
-            pl.col("clicks").sum(),
-            pl.col("impressions").sum(),
-        ]).sort("period")
-        
-        # Fill gaps with zero values using upsampling
-        # We need to cast 'period' to datetime/date properly for upsample if needed, 
-        # but Polars upsample works on sorted dataframes with a temporal column.
-        aggregated = (
-            aggregated.upsample(time_column="period", every=upsample_interval)
-            .with_columns([
-                pl.col("spend").fill_null(0.0),
-                pl.col("revenue").fill_null(0.0),
-                pl.col("conversions").fill_null(0.0),
-                pl.col("clicks").fill_null(0),
-                pl.col("impressions").fill_null(0),
-            ])
-        )
-        
-        points = []
-        for row in aggregated.to_dicts():
-            roas = self.calculator.calculate_roas(row["revenue"], row["spend"])
-            points.append(TrendPoint(
-                date=row["period"],
-                spend=row["spend"],
-                revenue=row["revenue"],
-                conversions=row["conversions"],
-                clicks=row["clicks"],
-                impressions=row["impressions"],
-                roas=roas
-            ))
-            
-        return TrendData(interval=interval, data=points)
+        def _process():
+            df = pl.DataFrame([m.model_dump() for m in raw_metrics])
+            upsample_interval = {"week": "1w", "month": "1mo"}.get(interval, "1d")
+            df = df.with_columns(pl.col("date").dt.truncate(upsample_interval).alias("period") if interval != "day" else pl.col("date").alias("period"))
+            aggregated = df.group_by("period").agg([pl.col("cost").sum().alias("spend"), pl.col("revenue").sum(), pl.col("conversions").sum(), pl.col("clicks").sum(), pl.col("impressions").sum()]).sort("period")
+            return aggregated.upsample(time_column="period", every=upsample_interval).with_columns([pl.col(c).fill_null(0.0) for c in ["spend", "revenue", "conversions", "clicks", "impressions"]]).to_dicts()
+        rows = await asyncio.to_thread(_process)
+        return TrendData(interval=interval, data=[TrendPoint(date=r["period"], spend=r["spend"], revenue=r["revenue"], conversions=r["conversions"], clicks=r["clicks"], impressions=r["impressions"], roas=self.calculator.calculate_roas(r["revenue"], r["spend"])) for r in rows])
 
-        return results
-
-    async def get_platform_performance(
-        self, start_date: date, end_date: date
-    ) -> list[PlatformPerformance]:
-        """
-        Get aggregated performance metrics by platform.
-        
-        Args:
-            start_date: Start date
-            end_date: End date
-            
-        Returns:
-            List of PlatformPerformance objects
-        """
+    async def get_platform_performance(self, start_date: date, end_date: date) -> list[PlatformPerformance]:
         raw_metrics = await self._fetch_metrics_from_db(start_date, end_date)
-        
-        if not raw_metrics:
-            return []
-            
-        df = pl.DataFrame([m.model_dump() for m in raw_metrics])
-        
-        # Group by platform (source)
-        platforms = df.group_by("source").agg([
-            pl.col("cost").sum().alias("spend"),
-            pl.col("revenue").sum(),
-            pl.col("conversions").sum(),
-            pl.col("clicks").sum(),
-            pl.col("impressions").sum(),
-        ])
-        
-        results = []
-        for row in platforms.to_dicts():
-            ctr = self.calculator.calculate_ctr(row["impressions"], row["clicks"])
-            cpc = self.calculator.calculate_cpc(row["spend"], row["clicks"])
-            roas = self.calculator.calculate_roas(row["revenue"], row["spend"])
-            cpa = self.calculator.calculate_cac(row["spend"], row["conversions"])
-            
-            results.append(PlatformPerformance(
-                platform=row["source"],
-                spend=row["spend"],
-                revenue=row["revenue"],
-                conversions=row["conversions"],
-                clicks=row["clicks"],
-                impressions=row["impressions"],
-                roas=roas,
-                cpa=cpa,
-                ctr=ctr,
-                cpc=cpc
-            ))
-            
-        return results
+        if not raw_metrics: return []
+        def _process():
+            df = pl.DataFrame([m.model_dump() for m in raw_metrics])
+            return df.group_by("source").agg([pl.col("cost").sum().alias("spend"), pl.col("revenue").sum(), pl.col("conversions").sum(), pl.col("clicks").sum(), pl.col("impressions").sum()]).to_dicts()
+        rows = await asyncio.to_thread(_process)
+        return [PlatformPerformance(platform=r["source"], spend=r["spend"], revenue=r["revenue"], conversions=r["conversions"], clicks=r["clicks"], impressions=r["impressions"], roas=self.calculator.calculate_roas(r["revenue"], r["spend"]), cpa=self.calculator.calculate_cac(r["spend"], r["conversions"]), ctr=self.calculator.calculate_ctr(r["impressions"], r["clicks"]), cpc=self.calculator.calculate_cpc(r["spend"], r["clicks"])) for r in rows]
 
-    async def get_campaign_performance(
-        self, 
-        start_date: date, 
-        end_date: date,
-        sort_by: str = "spend",
-        order: str = "desc",
-        limit: int | None = None,
-        campaign_ids: list[str] | None = None,
-        sources: list[str] | None = None
-    ) -> list[CampaignPerformance]:
-        """
-        Get performance metrics by campaign.
-        
-        Args:
-            start_date: Start date
-            end_date: End date
-            sort_by: Metric to sort by (spend, revenue, roas, etc.)
-            order: Sort order (asc/desc)
-            limit: Number of campaigns to return
-            campaign_ids: Filter by specific campaign IDs
-            sources: Filter by specific sources
-            
-        Returns:
-            List of CampaignPerformance objects
-        """
+    async def get_campaign_performance(self, start_date: date, end_date: date, sort_by: str = "spend", order: str = "desc", limit: int | None = None, campaign_ids: list[str] | None = None, sources: list[str] | None = None) -> list[CampaignPerformance]:
         raw_metrics = await self._fetch_metrics_from_db(start_date, end_date)
-        
-        if not raw_metrics:
-            return []
-            
-        df = pl.DataFrame([m.model_dump() for m in raw_metrics])
-        
-        # Apply filters
-        if campaign_ids:
-            df = df.filter(pl.col("campaign_id").is_in(campaign_ids))
-            
-        if sources:
-            df = df.filter(pl.col("source").is_in(sources))
-        
-        if df.is_empty():
-            return []
-        
-        # Group by campaign
-        campaigns = df.group_by(["campaign_id", "campaign_name", "source"]).agg([
-            pl.col("cost").sum(),  # Keep as 'cost' for calculator
-            pl.col("revenue").sum(),
-            pl.col("conversions").sum(),
-            pl.col("clicks").sum(),
-            pl.col("impressions").sum(),
-        ])
-        
-        # Calculate derived metrics for sorting
-        df_results = self.calculator.process_campaign_metrics(campaigns.to_dicts())
-        
-        # Rename cost to spend for consistent output if needed, or mapped below
-        df_results = df_results.rename({"cost": "spend"})
-        
-        # Sort
-        descending = True if order.lower() == "desc" else False
-        if sort_by in df_results.columns:
-            df_results = df_results.sort(sort_by, descending=descending)
-            
-        # Limit
-        if limit:
-            df_results = df_results.head(limit)
-            
-        results = []
-        for row in df_results.to_dicts():
-            results.append(CampaignPerformance(
-                campaign_id=row["campaign_id"] or "unknown",
-                campaign_name=row["campaign_name"] or "Unknown Campaign",
-                source=row["source"],
-                status="active",  # TODO: Fetch actual status
-                spend=row["spend"],
-                revenue=row["revenue"],
-                roas=row["roas"],
-                conversions=row["conversions"],
-                cpa=row["cac"],  # cac is alias for cpa here
-                clicks=row["clicks"],
-                ctr=row["ctr"],
-                cpc=row["cpc"]
-            ))
-            
-        return results
+        if not raw_metrics: return []
+        def _process():
+            df = pl.DataFrame([m.model_dump() for m in raw_metrics])
+            if campaign_ids: df = df.filter(pl.col("campaign_id").is_in(campaign_ids))
+            if sources: df = df.filter(pl.col("source").is_in(sources))
+            if df.is_empty(): return []
+            res = self.calculator.process_campaign_metrics(df.group_by(["campaign_id", "campaign_name", "source"]).agg([pl.col("cost").sum(), pl.col("revenue").sum(), pl.col("conversions").sum(), pl.col("clicks").sum(), pl.col("impressions").sum()]).to_dicts()).rename({"cost": "spend"})
+            if sort_by in res.columns: res = res.sort(sort_by, descending=(order.lower() == "desc"))
+            return res.head(limit).to_dicts() if limit else res.to_dicts()
+        rows = await asyncio.to_thread(_process)
+        return [CampaignPerformance(campaign_id=r["campaign_id"] or "unknown", campaign_name=r["campaign_name"] or "Unknown Campaign", source=r["source"], status="active", spend=r["spend"], revenue=r["revenue"], roas=r["roas"], conversions=r["conversions"], cpa=r["cac"], clicks=r["clicks"], ctr=r["ctr"], cpc=r["cpc"]) for r in rows]
 
-    async def _fetch_metrics_from_db(
-        self, start_date: date, end_date: date
-    ) -> list[UnifiedMetric]:
+    async def _fetch_metrics_from_db(self, start_date: date, end_date: date) -> list[UnifiedMetric]:
         """
-        Fetch metrics from database and reshape into UnifiedMetric objects.
-        
-        The MarketingMetric table stores metrics in long format (one row per metric type).
-        We need to pivot this to wide format (one row per entity with columns for each metric).
+        Memory-efficient database fetch using scalars() and offloaded pivoting.
         """
-        from sqlalchemy import select
-        from app.analytics.models import MarketingMetric
-
-        # Query metrics within date range
-        query = select(MarketingMetric).where(
+        stmt = select(MarketingMetric).where(
             MarketingMetric.date >= start_date,
             MarketingMetric.date <= end_date
         )
-        result = await self.session.execute(query)
-        metrics = result.scalars().all()
+        res = await self.session.execute(stmt)
+        metrics = res.scalars().all()
+        if not metrics: return []
         
-        if not metrics:
-            return []
-            
-        # Group by unique entity (source + date + campaign/ad_group)
-        # We use a composite key for grouping
-        grouped_data: dict[str, dict[str, Any]] = {}
-        
-        for m in metrics:
-            # Create a unique key for grouping
-            # Dimensions usually contain campaign_id, ad_group_id etc.
-            campaign_id = m.dimensions.get("campaign_id")
-            ad_group_id = m.dimensions.get("ad_group_id")
-            
-            key = f"{m.source}_{m.date}_{campaign_id}_{ad_group_id}"
-            
-            if key not in grouped_data:
-                grouped_data[key] = {
-                    "source": m.source,
-                    "date": m.date,
-                    "campaign_id": campaign_id,
+        def _pivot():
+            data = [
+                {
+                    "source": m.source, "date": m.date, "metric_type": m.metric_type, "value": m.value,
+                    "campaign_id": m.dimensions.get("campaign_id"),
                     "campaign_name": m.dimensions.get("campaign_name"),
-                    "ad_group_id": ad_group_id,
-                    "ad_group_name": m.dimensions.get("ad_group_name"),
-                    "metadata": m.dimensions,
-                    # Initialize metrics
-                    "impressions": 0,
-                    "clicks": 0,
-                    "cost": 0.0,
-                    "conversions": 0.0,
-                    "revenue": 0.0,
-                }
+                    "ad_group_id": m.dimensions.get("ad_group_id"),
+                    "ad_group_name": m.dimensions.get("ad_group_name")
+                } for m in metrics
+            ]
+            df = pl.DataFrame(data)
+            df = df.with_columns(pl.col("metric_type").replace({"spend": "cost"}))
+            wide = df.pivot(values="value", index=["source", "date", "campaign_id", "campaign_name", "ad_group_id", "ad_group_name"], on="metric_type", aggregate_function="sum").fill_null(0.0)
+            for col in ["impressions", "clicks", "cost", "conversions", "revenue"]:
+                if col not in wide.columns: wide = wide.with_columns(pl.lit(0.0).alias(col))
+            return wide.to_dicts()
             
-            # Map metric types to schema fields
-            if m.metric_type == "impressions":
-                grouped_data[key]["impressions"] += int(m.value)
-            elif m.metric_type == "clicks":
-                grouped_data[key]["clicks"] += int(m.value)
-            elif m.metric_type in ["cost", "spend"]:
-                grouped_data[key]["cost"] += float(m.value)
-            elif m.metric_type == "conversions":
-                grouped_data[key]["conversions"] += float(m.value)
-            elif m.metric_type == "revenue":
-                grouped_data[key]["revenue"] += float(m.value)
-                
-        # Convert to UnifiedMetric objects
-        unified_metrics = [UnifiedMetric(**data) for data in grouped_data.values()]
-        
-        # Apply cleaning
+        rows = await asyncio.to_thread(_pivot)
         from app.analytics.cleaning import DataCleaner
-        cleaned_metrics = DataCleaner.clean_metrics(unified_metrics)
-        cleaned_metrics = DataCleaner.remove_duplicates(cleaned_metrics)
-        
-        return cleaned_metrics
+        return DataCleaner.remove_duplicates(DataCleaner.clean_metrics([UnifiedMetric(**r) for r in rows]))
 
-    #file
-    #store file data directly in db
-    # async def ingest_excel_report(
-    #         self,
-    #         file: UploadFile,
-    #         upload_path: str,
-    #     ) -> dict:
+    async def upload_excel_report(self, file: UploadFile, clientId: str) -> dict:
+        if not file.filename.endswith((".xls", ".xlsx")): raise HTTPException(status_code=400, detail="Invalid file type")
+        temp_dir = anyio.Path("/tmp/uploads")
+        await temp_dir.mkdir(parents=True, exist_ok=True)
+        local_file_path = temp_dir / file.filename
+        await local_file_path.write_bytes(await file.read())
+        df = await asyncio.to_thread(pd.read_excel, str(local_file_path))
+        AnalyticsService._validate_campaign_report(df)
+        blob_url = await asyncio.to_thread(upload_file_to_blob, local_file_path=str(local_file_path), clientId=clientId)
+        await self.session.execute(insert(ReportUpload).values({"report_type": "campaign_report", "filename": file.filename, "row_data": {"filename": file.filename, "blob_url": blob_url, "campaign_type": "campaign_report", "client_id": clientId, "size": file.size}}))
+        await self.session.commit()
+        return {"report_type": "campaign_report", "blob_url": blob_url}
 
-    #         if not file.filename.endswith((".xls", ".xlsx")):
-    #             raise HTTPException(status_code=400, detail="Invalid file type")
-            
-    #         warnings.filterwarnings(
-    #             "ignore",
-    #             message="Workbook contains no default style*",
-    #         )
-
-    #         file_path = f"{upload_path}/{file.filename}"
-    #         contents = await file.read()
-    #         with open(file_path, "wb") as f:
-    #             f.write(contents)
-
-    #         df = pd.read_excel(file_path)
-
-    #         # report_type = AnalyticsService._detect_report_type(df)
-
-    #         # if report_type == "campaign_report":
-    #         AnalyticsService._validate_campaign_report(df)
-
-    #         records = AnalyticsService._prepare_rows(
-    #             df=df,
-    #             report_type="campaign_report",
-    #             filename=file.filename,
-    #         )
-
-    #         await self.session.execute(insert(ReportUpload), records)
-    #         await self.session.commit()
-
-    #         return {
-    #             "report_type": "campaign_report",
-    #             "rows_ingested": len(records),
-    #         }
-
-    #store file in blob storage and store meta data in db
-    async def upload_excel_report(
-            self,
-            file: UploadFile,
-            clientId: str,
-        ) -> dict:
-            print('here')
-
-            if not file.filename.endswith((".xls", ".xlsx")):
-                raise HTTPException(status_code=400, detail="Invalid file type")
-            
-            warnings.filterwarnings(
-                "ignore",
-                message="Workbook contains no default style*",
-            )
-
-            temp_dir = "/tmp/uploads"
-            os.makedirs(temp_dir, exist_ok=True)
-
-            local_file_path = os.path.join(temp_dir, file.filename)
-
-            contents = await file.read()
-            with open(local_file_path, "wb") as f:
-                f.write(contents)
-
-            df = pd.read_excel(local_file_path)
-
-            AnalyticsService._validate_campaign_report(df)
-
-            blob_url = upload_file_to_blob(
-                local_file_path=local_file_path,
-                clientId=clientId,
-            )
-
-            record = {
-                "report_type": "campaign_report",
-                "filename": file.filename,
-                "row_data": {
-                    "filename": file.filename,
-                    "blob_url": blob_url,
-                    "campaign_type": "campaign_report",
-                    "client_id": clientId,
-                    "size": file.size,
-                },
-            }
-
-            await self.session.execute(
-                insert(ReportUpload).values(record)
-            )
-            await self.session.commit()
-
-            return {
-                "report_type": "campaign_report",
-                "blob_url": blob_url,
-            }
-
-    async def upload_facebook_report(
-            self,
-            blob_url: str,
-            report_type: str,
-            clientId: str,
-        ) -> dict:
-            print('here')
-
-            record = {
-                "report_type": report_type,
-                "filename": report_type,
-                "row_data": {
-                    "filename": report_type,
-                    "blob_url": blob_url,
-                    "campaign_type": report_type,
-                    "client_id": clientId,
-                },
-            }
-
-            report = ReportUpload(**record)
-
-            self.session.add(report)
-            await self.session.commit()
-            await self.session.refresh(report)
-
-            return report
+    async def upload_facebook_report(self, blob_url: str, report_type: str, clientId: str) -> dict:
+        report = ReportUpload(report_type=report_type, filename=report_type, row_data={"filename": report_type, "blob_url": blob_url, "campaign_type": report_type, "client_id": clientId})
+        self.session.add(report); await self.session.commit(); await self.session.refresh(report)
+        return report
 
     async def get_reports(self, report_type: str | None = None):
         stmt = select(ReportUpload)
-
-        if report_type:
-            stmt = stmt.where(ReportUpload.report_type == report_type)
-
-        result = await self.session.execute(stmt)
-        return result.scalars().all()
+        if report_type: stmt = stmt.where(ReportUpload.report_type == report_type)
+        return (await self.session.execute(stmt)).scalars().all()
 
     async def get_report_rows(self, report_id: int):
-        stmt = select(ReportUpload).where(ReportUpload.id == report_id)
-        result = await self.session.execute(stmt)
-        report = result.scalar_one_or_none()
-
-        if not report:
-            raise HTTPException(status_code=404, detail="Report not found")
-
+        report = (await self.session.execute(select(ReportUpload).where(ReportUpload.id == report_id))).scalar_one_or_none()
+        if not report: raise HTTPException(status_code=404, detail="Report not found")
         return report
 
     async def delete_report(self, report_id: int):
-        stmt = select(ReportUpload).where(ReportUpload.id == report_id)
-        result = await self.session.execute(stmt)
-        report = result.scalar_one_or_none()
-
-        if not report:
-            raise HTTPException(status_code=404, detail="Report not found")
-
+        report = (await self.session.execute(select(ReportUpload).where(ReportUpload.id == report_id))).scalar_one_or_none()
+        if not report: raise HTTPException(status_code=404, detail="Report not found")
         file_path = os.path.join("app/uploads", report.filename)
-        if os.path.exists(file_path):
-            os.remove(file_path)
-
-        await self.session.execute(
-            delete(ReportUpload).where(ReportUpload.id == report_id)
-        )
-        await self.session.commit()
-
+        await asyncio.to_thread(lambda: os.remove(file_path) if os.path.exists(file_path) else None)
+        await self.session.execute(delete(ReportUpload).where(ReportUpload.id == report_id)); await self.session.commit()
         return {"message": "Report and file deleted successfully"}
-    
-    # @staticmethod
-    # def _detect_report_type(df: pd.DataFrame) -> str:
-    #     if CAMPAIGN_REPORT_COLUMNS.issubset(set(df.columns)):
-    #         return "campaign_report"
-
-    #     raise HTTPException(
-    #         status_code=400,
-    #         detail="Unsupported report format",
-    #     )
 
     @staticmethod
     def _validate_campaign_report(df: pd.DataFrame) -> None:
         missing = CAMPAIGN_REPORT_COLUMNS - set(df.columns)
-        if missing:
-            raise HTTPException(
-                status_code=400,
-                detail=f"Missing columns: {missing}",
-            )
+        if missing: raise HTTPException(status_code=400, detail=f"Missing columns: {missing}")
 
-    @staticmethod
-    def _prepare_rows(df, report_type, filename):
-        df = df.fillna("")
-        return [
-            {
-                "report_type": report_type,
-                "filename": filename,
-                "row_data": row,
-            }
-            for row in df.to_dict(orient="records")
-        ]
-    
     async def create_analytics_request(self, payload):
-        #storing client_id as account_id
-        request = AnalyticsRequest(
-            id=uuid.uuid4(),
-            source_type=payload.source_type,
-            source_id=payload.source_id,
-            account_id=payload.account_id,
-            metrics=payload.metrics,
-            filters = payload.filters.model_dump(mode="json") if payload.filters else None,
-            status="PENDING",
-        )
-
-        self.session.add(request)
-        await self.session.commit()
-
-        print('here')
+        request = AnalyticsRequest(id=uuid.uuid4(), source_type=payload.source_type, source_id=payload.source_id, account_id=payload.account_id, metrics=payload.metrics, filters=payload.filters.model_dump(mode="json") if payload.filters else None, status="PENDING")
+        self.session.add(request); await self.session.commit()
         return request.id
-
 
     async def get_analytics_result(self, request_id: UUID):
         request = await self.session.get(AnalyticsRequest, request_id)
-
-        if not request:
-            return {
-                "status": "NOT_FOUND",
-                "source": "",
-                "filters": {},
-                "metrics": [],
-                "graphs": [],
-            }
-
-        metrics_result = await self.session.execute(
-            select(AnalyticsResult)
-            .where(AnalyticsResult.analytics_request_id == request_id)
-        )
-
-        metrics = [
-            {
-                "name": r.metric_name,
-                "value": r.metric_value,
-            }
-            for r in metrics_result.scalars().all()
-        ] if metrics_result else []
-
-        graphs_result = await self.session.execute(
-            select(AnalyticsGraph)
-            .where(AnalyticsGraph.analytics_request_id == request_id)
-        )
-
-        graphs = [
-            {
-                "type": g.graph_type,
-                "metric": g.metric_name,
-                "data": g.graph_data,
-            }
-            for g in graphs_result.scalars().all()
-        ] if graphs_result else []
-
-        filters_data = getattr(request, "filters", {}) or {}
-
-        return {
-            "status": request.status or "PENDING",
-            "filters": filters_data,
-            "source": request.source_type or "",
-            "metrics": metrics or [],
-            "graphs": graphs or [],
-        }
+        if not request: return {"status": "NOT_FOUND", "source": "", "filters": {}, "metrics": [], "graphs": []}
+        m_task = self.session.execute(select(AnalyticsResult).where(AnalyticsResult.analytics_request_id == request_id))
+        g_task = self.session.execute(select(AnalyticsGraph).where(AnalyticsGraph.analytics_request_id == request_id))
+        m_res, g_res = await asyncio.gather(m_task, g_task)
+        return {"status": request.status or "PENDING", "filters": getattr(request, "filters", {}) or {}, "source": request.source_type or "", "metrics": [{"name": r.metric_name, "value": r.metric_value} for r in m_res.scalars().all()], "graphs": [{"type": g.graph_type, "metric": g.metric_name, "data": g.graph_data} for g in g_res.scalars().all()]}
     
-    async def store_results(
-    self,
-    request_id: UUID,
-    results: dict[str, float],
-    ):
-        print('here in results')
-        rows = [
-            AnalyticsResult(
-                id=uuid.uuid4(),
-                analytics_request_id=request_id,
-                metric_name=metric,
-                metric_value=value,
-            )
-            for metric, value in results.items()
-        ]
+    async def store_results(self, request_id: UUID, results: dict[str, float]):
+        self.session.add_all([AnalyticsResult(id=uuid.uuid4(), analytics_request_id=request_id, metric_name=metric, metric_value=value) for metric, value in results.items()]); await self.session.commit()
 
-        self.session.add_all(rows)
-        await self.session.commit()
-
-    async def update_status(
-    self,
-    request: AnalyticsRequest,
-    status: str,
-    ):
+    async def update_status(self, request: AnalyticsRequest, status: str):
         request.status = status
-        if status == "COMPLETED":
-            request.completed_at = datetime.utcnow()
+        if status == "COMPLETED": request.completed_at = datetime.utcnow()
+        self.session.add(request); await self.session.commit()
 
-        self.session.add(request)
-        await self.session.commit()
-
-    async def fail_request(
-    self,
-    request_id: UUID,
-    error: str,
-    ):
+    async def fail_request(self, request_id: UUID, error: str):
         request = await self.session.get(AnalyticsRequest, request_id)
-        request.status = "FAILED"
-        request.error_message = error
+        request.status = "FAILED"; request.error_message = error
+        self.session.add(request); await self.session.commit()
 
-        self.session.add(request)
-        await self.session.commit()
-
-    async def get_blob_url_from_db(
-    self,
-    file_id: int,
-    ) -> str:
-        print(5)
-        print(file_id)
-        result = await self.session.execute(
-            select(ReportUpload.row_data)
-            .where(ReportUpload.id == file_id)
-        )
-        row_data = result.scalar_one_or_none()
-        print('blob_url')
-        print(row_data)
-
-        if not row_data:
-            raise ValueError("File not found")
-
+    async def get_blob_url_from_db(self, file_id: int) -> str:
+        row_data = (await self.session.execute(select(ReportUpload.row_data).where(ReportUpload.id == file_id))).scalar_one_or_none()
+        if not row_data: raise ValueError("File not found")
         return row_data["blob_url"]
     
     async def get_request(self, request_id: uuid.UUID):
-        print('here fetch request')
-        stmt = select(AnalyticsRequest).where(
-            AnalyticsRequest.id == request_id
-        )
-        result = await self.session.execute(stmt)
-        request = result.scalar_one_or_none()
-        print('here fetch request 1')
-        if not request:
-            raise HTTPException(
-                status_code=404,
-                detail=f"Analytics request {request_id} not found",
-            )
-        print(request)
-
+        request = (await self.session.execute(select(AnalyticsRequest).where(AnalyticsRequest.id == request_id))).scalar_one_or_none()
+        if not request: raise HTTPException(status_code=404, detail=f"Analytics request {request_id} not found")
         return request
     
     def apply_filters(self, df: pd.DataFrame, filters: dict | None) -> pd.DataFrame:
-        print('here apply_filters')
-        if not filters:
-            return df
-
-        if filters.get("start_date") and "Date" in df.columns:
-            df = df[df["Date"] >= filters["start_date"]]
-
-        if filters.get("end_date") and "Date" in df.columns:
-            df = df[df["Date"] <= filters["end_date"]]
-
-        if filters.get("campaign_type") and "Campaign type" in df.columns:
-            df = df[df["Campaign type"] == filters["campaign_type"]]
-
+        if not filters: return df
+        if filters.get("start_date") and "Date" in df.columns: df = df[df["Date"] >= filters["start_date"]]
+        if filters.get("end_date") and "Date" in df.columns: df = df[df["Date"] <= filters["end_date"]]
+        if filters.get("campaign_type") and "Campaign type" in df.columns: df = df[df["Campaign type"] == filters["campaign_type"]]
         return df
 
-    def compute_metrics(
-    self,
-    df: pd.DataFrame,
-    metrics: list[str],
-    ) -> dict[str, float]:
+    def compute_metrics(self, df: pd.DataFrame, metrics: list[str]) -> dict[str, float]:
         results = {}
-
-        for metric in metrics:
-            config = METRIC_REGISTRY.get(metric)
-            if not config:
-                raise ValueError(f"Unsupported metric: {metric}")
-
-            required_cols = config.get("requires")
-            if not required_cols:
-                raise ValueError(f"Metric '{metric}' is missing 'requires' definition")
-
-            values = {}
-
-            for col in required_cols:
-                if col not in df.columns:
-                    raise ValueError(
-                        f"Missing column '{col}' required for metric '{metric}'"
-                    )
-
-                # default aggregation strategy → SUM
-                values[col] = df[col].sum()
-
-            results[metric] = config["func"](**values)
-
+        for m in metrics:
+            if (cfg := METRIC_REGISTRY.get(m)) and (req := cfg.get("requires")) and all(c in df.columns for c in req):
+                results[m] = cfg["func"](**{c: df[c].sum() for c in req})
         return results
     
-    def calculate_histogram(self, df, column_name: str, bins: int = 10):
-
-        values = df[column_name].dropna().astype(float)
-
-        counts, bin_edges = np.histogram(values, bins=bins)
-
-        return {
-            "type": "histogram",
-            "metric": column_name,
-            "bins": bin_edges[:-1].tolist(),
-            "counts": counts.tolist(),
-        }
-    
-    def calculate_line_graph(self, df, date_column: str, metric_column: str):
-
-        df[date_column] = pd.to_datetime(df[date_column])
-
-        grouped = (
-            df.groupby(date_column)[metric_column]
-            .sum()
-            .reset_index()
-            .sort_values(date_column)
-        )
-
-        return {
-            "type": "line",
-            "metric": metric_column,
-            "x": grouped[date_column].dt.strftime("%Y-%m-%d").tolist(),
-            "y": grouped[metric_column].tolist(),
-        }
-    
     async def store_graphs(self, request_id, graphs: list[dict]):
+        self.session.add_all([AnalyticsGraph(id=uuid.uuid4(), analytics_request_id=request_id, graph_type=g["type"], metric_name=g["metric"], graph_data=g) for g in graphs]); await self.session.commit()
 
-        for graph in graphs:
+    async def generate_graphs_async(self, df, metrics):
+        def _generate():
+            graphs = []
+            for m in metrics:
+                if m in df.columns:
+                    vals = df[m].dropna().astype(float)
+                    counts, bin_edges = np.histogram(vals, bins=10)
+                    graphs.append({"type": "histogram", "metric": m, "bins": bin_edges[:-1].tolist(), "counts": counts.tolist()})
+                    if "date" in df.columns:
+                        df_dt = df.copy(); df_dt["date"] = pd.to_datetime(df_dt["date"])
+                        grp = df_dt.groupby("date")[m].sum().reset_index().sort_values("date")
+                        graphs.append({"type": "line", "metric": m, "x": grp["date"].dt.strftime("%Y-%m-%d").tolist(), "y": grp[m].tolist()})
+            return graphs
+        return await asyncio.to_thread(_generate)
 
-            graph_record = AnalyticsGraph(
-                id=uuid.uuid4(),
-                analytics_request_id=request_id,
-                graph_type=graph["type"],
-                metric_name=graph["metric"],
-                graph_data=graph,
-            )
-
-            self.session.add(graph_record)
-
-        await self.session.commit()
-
-    def generate_graphs(self, df, metrics):
-
-        graphs = []
-
-        for metric in metrics:
-
-            if metric in df.columns:
-
-                # Histogram
-                graphs.append(
-                    self.calculate_histogram(df, metric)
-                )
-
-                # Line graph (if date column exists)
-                if "date" in df.columns:
-                    graphs.append(
-                        self.calculate_line_graph(df, "date", metric)
-                    )
-
-        return graphs
-
-    async def process_and_store_campaigns(
-    self,
-    df: pl.DataFrame,
-    request,
-    ):
-        """
-        Process all unique campaigns and store their
-        metrics, graphs, filters and blob file info.
-        """
-
-        if df is None or len(df) == 0:
-            return
-
-        if "campaign_id" not in df.columns:
-            return
-
-        if not isinstance(df, pl.DataFrame):
-            df = pl.from_pandas(df)
-
-        unique_campaigns = df.select("campaign_id").unique().to_series().to_list()
-
-        for campaign_id in unique_campaigns:
-
-            campaign_df = df.filter(pl.col("campaign_id") == campaign_id)
-
-            names = (
-                campaign_df["campaign_name"]
-                .drop_nulls()
-                .unique()
-                .to_list()
-                if "campaign_name" in campaign_df.columns
-                else None
-            )
-            campaign_name = names[0] if names else None
-
-            summary_metrics = MetricsCalculator.calculate_summary_metrics(campaign_df)
-
-            valid_metrics = AnalyticsService.filter_valid_metrics(df, request.metrics)
-            results = {}
-            if valid_metrics:
-                results = AnalyticsService.compute_metrics(self, campaign_df, valid_metrics)
-            else:
-                print("No valid metrics to compute. Skipping metric calculation.")
-
-            combined_metrics = {
-                **summary_metrics,
-                **results
-            }
-
-            graphs = AnalyticsService.generate_campaign_graphs(campaign_df)
-
-            file_name = f"{request.source_type}{campaign_id}"
-
-            local_file_path = AnalyticsService.save_campaign_df_to_excel(campaign_df, file_name)
-
-            blob_url = upload_file_to_blob(
-                local_file_path=local_file_path,
-                clientId=request.account_id,
-            )
-
-            file_info = {
-                "filename": local_file_path,
-                "blob_url": blob_url,
-                "row_count": len(campaign_df),
-            }
-
-            required_cols = [
-                "date", #optional google
-                "impressions",
-                "clicks",
-                "cost",
-                "conversions",
-                "conversions_value", #optional google
-                "reach", #optional fb
-                "cpc",
-                "ctr",
-                "cpm", #optional fb
-            ]
-
-            available_cols = [col for col in required_cols if col in campaign_df.columns]
-
-            if available_cols:
-                df_for_json = campaign_df.select(available_cols)
-
-                if "date" in df_for_json.columns:
-                    df_for_json = df_for_json.with_columns(
-                        pl.col("date").cast(pl.Utf8)
-                    )
-
-                raw_data = df_for_json.to_dicts()
-            else:
-                raw_data = []
-           
-            campaign_record = CampaignAnalytics(
-                id=uuid.uuid4(),
-                analytics_request_id=request.id,
-                client_id = request.account_id,
-                campaign_id=str(campaign_id),
-                campaign_name=campaign_name,
-                source_type=request.source_type,
-                metrics=combined_metrics,
-                graphs=graphs,
-                filters=request.filters or {},
-                file_info=file_info,
-                raw_data=raw_data,
-            )
-
-            self.session.add(campaign_record)
-
-        await self.session.commit()
+    async def process_and_store_campaigns(self, df: pl.DataFrame, request):
+        if df is None or len(df) == 0 or "campaign_id" not in df.columns: return
+        if not isinstance(df, pl.DataFrame): df = pl.from_pandas(df)
+        def _prepare():
+            recs = []
+            for cid in df.select("campaign_id").unique().to_series().to_list():
+                cdf = df.filter(pl.col("campaign_id") == cid)
+                v_metrics = AnalyticsService.filter_valid_metrics(df, request.metrics)
+                res = self.compute_metrics(cdf.to_pandas(), v_metrics) if v_metrics else {}
+                path = AnalyticsService._save_campaign_df_to_excel_sync(cdf, f"{request.source_type}{cid}")
+                url = upload_file_to_blob(local_file_path=path, clientId=request.account_id)
+                cols = ["date", "impressions", "clicks", "cost", "conversions", "conversions_value", "reach", "cpc", "ctr", "cpm"]
+                recs.append({"id": uuid.uuid4(), "analytics_request_id": request.id, "client_id": request.account_id, "campaign_id": str(cid), "campaign_name": (cdf["campaign_name"].drop_nulls().unique().to_list() or [None])[0], "source_type": request.source_type, "metrics": {**MetricsCalculator.calculate_summary_metrics(cdf), **res}, "graphs": AnalyticsService._generate_campaign_graphs_sync(cdf), "filters": request.filters or {}, "file_info": {"filename": path, "blob_url": url, "row_count": len(cdf)}, "raw_data": cdf.select([c for c in cols if c in cdf.columns]).to_dicts() if any(c in cdf.columns for c in cols) else []})
+            return recs
+        data = await asyncio.to_thread(_prepare)
+        if data: self.session.add_all([CampaignAnalytics(**d) for d in data]); await self.session.commit()
 
     async def get_filters(self, client_id: str):
-        stmt = (
-            select(AnalyticsRequest.filters)
-            .where(AnalyticsRequest.account_id == client_id)
-            .order_by(AnalyticsRequest.created_at.desc())
-        )
-
-        result = await self.session.execute(stmt)
-
-        filters_list = [row.filters for row in result.all()]
-
-        return filters_list
+        res = await self.session.execute(select(AnalyticsRequest.filters).where(AnalyticsRequest.account_id == client_id).order_by(AnalyticsRequest.created_at.desc()))
+        return [row.filters for row in res.all()]
 
     async def get_campaign(self, client_id: str, campaign_id: str, start_date: str, end_date: str):
-        stmt = (
-            select(CampaignAnalytics)
-            .where(CampaignAnalytics.client_id == client_id,
-                CampaignAnalytics.campaign_id == campaign_id,
-                CampaignAnalytics.filters["start_date"].astext == start_date,
-                CampaignAnalytics.filters["end_date"].astext == end_date,
-            )
-        )
-
-        data = await self.session.execute(stmt)
-        campaign = data.scalar_one_or_none()
-
-        if not campaign:
-            raise HTTPException(status_code=404, detail="No Data Found")
-
+        campaign = (await self.session.execute(select(CampaignAnalytics).where(CampaignAnalytics.client_id == client_id, CampaignAnalytics.campaign_id == campaign_id, CampaignAnalytics.filters["start_date"].astext == start_date, CampaignAnalytics.filters["end_date"].astext == end_date))).scalar_one_or_none()
+        if not campaign: raise HTTPException(status_code=404, detail="No Data Found")
         return campaign
     
     async def calculate_data_more_than_one_day(self, client_id: str, campaign_id: str, start_dt: date, end_dt: date):
-        stmt = (
-        select(CampaignAnalytics)
-            .where(
-                CampaignAnalytics.client_id == client_id,
-                CampaignAnalytics.campaign_id == campaign_id,
-                cast(CampaignAnalytics.filters["start_date"].astext, Date) >= start_dt,
-                cast(CampaignAnalytics.filters["end_date"].astext, Date) <= end_dt,
-            )
-        )
-
-        result = await self.session.execute(stmt)
-        campaigns = result.scalars().all()
-
-        if not campaigns:
-            return {}
-        
-        all_raw_data = []
-
-        for row in campaigns:
-            if row.raw_data:
-                if isinstance(row.raw_data, list):
-                    all_raw_data.extend(row.raw_data)
-                else:
-                    all_raw_data.append(row.raw_data)
-
-        if not all_raw_data:
-            return {}
-
-        df = pd.DataFrame(all_raw_data)
-
-        metrics = ['ctr', 'cpc', 'roas', 'conversion_rate', 'cac', 'cpm', 'aov']
-        valid_metrics = AnalyticsService.filter_valid_metrics(df, metrics)
-        results = {}
-        if valid_metrics:
-            results = AnalyticsService.compute_metrics(self, df, valid_metrics)
-        else:
-            print("No valid metrics to compute. Skipping metric calculation.")
-
-        graphs = AnalyticsService.generate_graphs(self, df, valid_metrics)
-        summary_metrics = MetricsCalculator.calculate_summary_metrics(df)
-        combined_metrics = {
-            **summary_metrics,
-            **results
-        }
-        return {
-            "client_id": client_id,
-            "campaign_id": campaign_id,
-            "campaign_name": campaigns[0].campaign_name,
-            "source_type": campaigns[0].source_type,
-            "metrics": combined_metrics,
-            "graphs": graphs,
-            "filters": {
-                "start_date": start_dt,
-                "end_date": end_dt
-            }
-        }
+        campaigns = (await self.session.execute(select(CampaignAnalytics).where(CampaignAnalytics.client_id == client_id, CampaignAnalytics.campaign_id == campaign_id, cast(CampaignAnalytics.filters["start_date"].astext, Date) >= start_dt, cast(CampaignAnalytics.filters["end_date"].astext, Date) <= end_dt))).scalars().all()
+        if not campaigns: return {}
+        def _process():
+            raw = []
+            for c in campaigns:
+                if c.raw_data: raw.extend(c.raw_data if isinstance(c.raw_data, list) else [c.raw_data])
+            if not raw: return None
+            df = pd.DataFrame(raw); metrics = ['ctr', 'cpc', 'roas', 'conversion_rate', 'cac', 'cpm', 'aov']
+            v_metrics = AnalyticsService.filter_valid_metrics(df, metrics); res = self.compute_metrics(df, v_metrics) if v_metrics else {}
+            graphs = []
+            for m in v_metrics:
+                if m in df.columns:
+                    v = df[m].dropna().astype(float); counts, edges = np.histogram(v, bins=10)
+                    graphs.append({"type": "histogram", "metric": m, "bins": edges[:-1].tolist(), "counts": counts.tolist()})
+                    if "date" in df.columns:
+                        dt = df.copy(); dt["date"] = pd.to_datetime(dt["date"])
+                        g = dt.groupby("date")[m].sum().reset_index().sort_values("date")
+                        graphs.append({"type": "line", "metric": m, "x": g["date"].dt.strftime("%Y-%m-%d").tolist(), "y": g[m].tolist()})
+            return {"client_id": client_id, "campaign_id": campaign_id, "campaign_name": campaigns[0].campaign_name, "source_type": campaigns[0].source_type, "metrics": {**MetricsCalculator.calculate_summary_metrics(pl.from_pandas(df)), **res}, "graphs": graphs, "filters": {"start_date": start_dt, "end_date": end_dt}}
+        return (await asyncio.to_thread(_process)) or {}
 
     async def get_dashboard(self, client_id: str, source_type: Optional[str] = None, start_date: Optional[str] = None, end_date: Optional[str] = None):
         try:
-            stmt = select(AnalyticsRequest).where(
-                AnalyticsRequest.account_id == client_id
-            )
-
-            if source_type:
-                stmt = stmt.where(
-                    AnalyticsRequest.source_type == source_type
-                )
-
-            if start_date and end_date:
-                stmt = stmt.where(
-                    AnalyticsRequest.filters.op("->>")("start_date") == start_date,
-                    AnalyticsRequest.filters.op("->>")("end_date") == end_date,
-                )
-
-            stmt = stmt.order_by(AnalyticsRequest.created_at.desc())
-
-            result = await self.session.execute(stmt)
-            analytics_request = result.scalars().first()
-
-            if not analytics_request:
-                print('here in fallback')
-                fallback_stmt = (
-                    select(AnalyticsRequest)
-                    .where(AnalyticsRequest.client_id == client_id)
-                    .order_by(AnalyticsRequest.created_at.desc())
-                )
-
-                fallback_result = await self.session.execute(fallback_stmt)
-                analytics_request = fallback_result.scalars().first()
-
-            if not analytics_request:
-                raise HTTPException(
-                    status_code=status.HTTP_404_NOT_FOUND,
-                    detail="No dashboard data found for this client",
-                )
-
-            metrics_stmt = select(AnalyticsResult).where(
-                AnalyticsResult.analytics_request_id == analytics_request.id
-            )
-
-            metrics_result = await self.session.execute(metrics_stmt)
-            metrics = metrics_result.scalars().all()
-
-            graphs_stmt = select(AnalyticsGraph).where(
-                AnalyticsGraph.analytics_request_id == analytics_request.id
-            )
-
-            graphs_result = await self.session.execute(graphs_stmt)
-            graphs = graphs_result.scalars().all()
-
-            return {
-                "id": analytics_request.id,
-                "client_id": analytics_request.account_id,
-                "source_type": analytics_request.source_type,
-                "filters": analytics_request.filters,
-                "metrics": [
-                    {
-                        "metric_name": m.metric_name,
-                        "metric_value": m.metric_value,
-                        "computed_at": m.computed_at,
-                    }
-                    for m in metrics
-                ],
-                "graphs": [
-                    {
-                        "graph_type": g.graph_type,
-                        "metric_name": g.metric_name,
-                        "graph_data": g.graph_data,
-                        "created_at": g.created_at,
-                    }
-                    for g in graphs
-                ],
-            }
-
-        except SQLAlchemyError as e:
-            raise HTTPException(
-                status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-                detail=f"Database error: {str(e)}",
-            )
+            stmt = select(AnalyticsRequest).where(AnalyticsRequest.account_id == client_id)
+            if source_type: stmt = stmt.where(AnalyticsRequest.source_type == source_type)
+            if start_date and end_date: stmt = stmt.where(AnalyticsRequest.filters.op("->>")("start_date") == start_date, AnalyticsRequest.filters.op("->>")("end_date") == end_date)
+            req = (await self.session.execute(stmt.order_by(AnalyticsRequest.created_at.desc()))).scalars().first()
+            if not req: req = (await self.session.execute(select(AnalyticsRequest).where(AnalyticsRequest.account_id == client_id).order_by(AnalyticsRequest.created_at.desc()))).scalars().first()
+            if not req: raise HTTPException(status_code=404, detail="No dashboard data found")
+            m_res, g_res = await asyncio.gather(self.session.execute(select(AnalyticsResult).where(AnalyticsResult.analytics_request_id == req.id)), self.session.execute(select(AnalyticsGraph).where(AnalyticsGraph.analytics_request_id == req.id)))
+            return {"id": req.id, "client_id": req.account_id, "source_type": req.source_type, "filters": req.filters, "metrics": [{"metric_name": m.metric_name, "metric_value": m.metric_value, "computed_at": m.computed_at} for m in m_res.scalars().all()], "graphs": [{"graph_type": g.graph_type, "metric_name": g.metric_name, "graph_data": g.graph_data, "created_at": g.created_at} for g in g_res.scalars().all()]}
+        except SQLAlchemyError as e: raise HTTPException(status_code=500, detail=str(e))
 
     @staticmethod
-    def save_campaign_df_to_excel(df, source_type: str) -> str:
-        temp_dir = f"/tmp/{source_type}"
-        os.makedirs(temp_dir, exist_ok=True)
-
-        path = f"{temp_dir}.xlsx"
-        if isinstance(df, pl.DataFrame):
-            df = df.to_pandas()
-        df.to_excel(path, index=False)
-
-        return path
+    def _save_campaign_df_to_excel_sync(df, source_type: str) -> str:
+        temp_dir = f"/tmp/{source_type}"; os.makedirs(temp_dir, exist_ok=True); path = f"{temp_dir}.xlsx"
+        (df.to_pandas() if isinstance(df, pl.DataFrame) else df).to_excel(path, index=False); return path
 
     @staticmethod
-    def generate_campaign_graphs(df: pl.DataFrame):
-
+    def _generate_campaign_graphs_sync(df: pl.DataFrame):
         graphs = []
-
-        numeric_cols = [
-            col for col in df.columns
-            if df[col].dtype in [pl.Float64, pl.Int64]
-        ]
-
-        for col in numeric_cols:
-
-            # Histogram
-            values = df[col].drop_nulls().to_list()
-
-            if len(values) > 0:
-                import numpy as np
-                counts, bins = np.histogram(values, bins=10)
-
-                graphs.append({
-                    "type": "histogram",
-                    "metric": col,
-                    "bins": bins[:-1].tolist(),
-                    "counts": counts.tolist(),
-                })
-
-            # Line graph (if date present)
+        for col in [c for c in df.columns if df[c].dtype in [pl.Float64, pl.Int64]]:
+            vals = df[col].drop_nulls().to_list()
+            if vals:
+                counts, bins = np.histogram(vals, bins=10); graphs.append({"type": "histogram", "metric": col, "bins": bins[:-1].tolist(), "counts": counts.tolist()})
             if "date" in df.columns:
-
-                grouped = (
-                    df.group_by("date")
-                    .agg(pl.col(col).sum())
-                    .sort("date")
-                )
-
-                graphs.append({
-                    "type": "line",
-                    "metric": col,
-                    "x": grouped["date"].cast(pl.Utf8).to_list(),
-                    "y": grouped[col].to_list(),
-                })
-
+                g = df.group_by("date").agg(pl.col(col).sum()).sort("date"); graphs.append({"type": "line", "metric": col, "x": g["date"].cast(pl.Utf8).to_list(), "y": g[col].to_list()})
         return graphs
 
     async def get_campaign_list(self, client_id: str, source_type: Optional[str] = None):
-
-        stmt = select(
-            CampaignAnalytics.campaign_id,
-            CampaignAnalytics.campaign_name,
-            CampaignAnalytics.filters,
-            CampaignAnalytics.source_type
-        ).where(CampaignAnalytics.client_id == client_id)
-
-        if source_type:
-            stmt = stmt.where(
-                CampaignAnalytics.source_type == source_type
-            )
-
-        result = await self.session.execute(stmt)
-
-        campaigns = [
-            {
-                "campaign_id": row.campaign_id,
-                "campaign_name": row.campaign_name,
-                "source_type": row.source_type,
-                "filters": row.filters,
-            }
-            for row in result.all()
-        ]
-
-        return campaigns
+        stmt = select(CampaignAnalytics.campaign_id, CampaignAnalytics.campaign_name, CampaignAnalytics.filters, CampaignAnalytics.source_type).where(CampaignAnalytics.client_id == client_id)
+        if source_type: stmt = stmt.where(CampaignAnalytics.source_type == source_type)
+        return [{"campaign_id": r.campaign_id, "campaign_name": r.campaign_name, "source_type": r.source_type, "filters": r.filters} for r in (await self.session.execute(stmt)).all()]
     
     @staticmethod
     def filter_valid_metrics(df, requested_metrics: list[str]) -> list[str]:
-        valid_metrics = []
-        available_columns = set(df.columns)
-
-        for metric in requested_metrics:
-            metric_config = METRIC_REGISTRY.get(metric)
-
-            if not metric_config:
-                print(f"Metric '{metric}' not registered. Skipping.")
-                continue
-
-            required_columns = set(metric_config["requires"])
-
-            if required_columns.issubset(available_columns):
-                valid_metrics.append(metric)
-            else:
-                missing = required_columns - available_columns
-                print(
-                    f"Skipping metric '{metric}' — missing columns: {missing}"
-                )
-
-        return valid_metrics
-
+        avail = set(df.columns)
+        return [m for m in requested_metrics if (cfg := METRIC_REGISTRY.get(m)) and set(cfg["requires"]).issubset(avail)]

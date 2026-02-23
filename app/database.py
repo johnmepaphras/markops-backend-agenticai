@@ -10,12 +10,14 @@ from app.config import get_settings
 settings = get_settings()
 
 # Create async engine
+# Optimized pool settings for high-concurrency load testing
 engine = create_async_engine(
     str(settings.database_url),
     echo=settings.debug,
-    pool_size=settings.database_pool_size,
-    max_overflow=settings.database_max_overflow,
+    pool_size=max(settings.database_pool_size, 20),
+    max_overflow=max(settings.database_max_overflow, 10),
     pool_pre_ping=True,
+    pool_recycle=3600,
 )
 
 # Create async session factory

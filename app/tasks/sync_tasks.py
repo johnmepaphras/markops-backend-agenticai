@@ -71,10 +71,6 @@ def sync_facebook_ads_data(account_id: str | None = None) -> dict:
     logger.info("sync_facebook_ads_task_started", account_id=account_id)
     
     try:
-        # TODO: Get account_id from configuration or database
-        if not account_id:
-            account_id = "123456789"
-        
         # Calculate date range (last 30 days)
         date_to = datetime.now().strftime("%Y-%m-%d")
         date_from = (datetime.now() - timedelta(days=30)).strftime("%Y-%m-%d")

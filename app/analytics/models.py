@@ -2,7 +2,7 @@
 
 import uuid
 from datetime import date, datetime
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, List, Dict, Any
 
 from sqlalchemy import ARRAY, JSON, Column, Date, DateTime, Float, ForeignKey, Integer, String, Text, func
 from sqlalchemy.dialects.postgresql import JSONB, UUID
@@ -168,9 +168,9 @@ class CampaignAnalytics(Base):
     campaign_id = Column(String, nullable=False)
     campaign_name = Column(String, nullable=True)
     source_type = Column(String, nullable=True)
-    metrics = Column(JSONB, nullable=True)
-    graphs = Column(JSONB, nullable=True)
-    filters = Column(JSONB, nullable=True)
-    file_info = Column(JSONB, nullable=True)
-    raw_data = Column(JSONB, nullable=True)
+    metrics: Mapped[Dict[str, Any]] = mapped_column(JSONB, nullable=True)
+    graphs: Mapped[List[Dict[str, Any]]] = mapped_column(JSONB, nullable=True)
+    filters: Mapped[Dict[str, Any]] = mapped_column(JSONB, nullable=True)
+    file_info: Mapped[Dict[str, Any]] = mapped_column(JSONB, nullable=True)
+    raw_data: Mapped[List[Dict[str, Any]]] = mapped_column(JSONB, nullable=True)
     created_at = Column(DateTime, default=func.now())
