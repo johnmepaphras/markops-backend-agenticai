@@ -16,7 +16,7 @@ from sqlalchemy.exc import SQLAlchemyError
 from uuid import UUID
 
 from app.analytics.metric_registry import METRIC_REGISTRY
-from app.analytics.models import AnalyticsGraph, AnalyticsRequest, AnalyticsResult, CampaignAnalytics, ReportUpload
+from app.analytics.models import AnalyticsGraph, AnalyticsRequest, AnalyticsResult, AnalyticsRetryLog, CampaignAnalytics, ReportUpload
 from app.analytics.processors.metrics import MetricsCalculator
 from app.analytics.schemas import (
     CampaignPerformance,
@@ -42,13 +42,13 @@ class AnalyticsService:
     def __init__(
         self,
         session: AsyncSession,
-        facebook_client: FacebookAdsClient | None = None,
-        google_ads_client: GoogleAdsClient | None = None,
+        # facebook_client: FacebookAdsClient | None = None,
+        # google_ads_client: GoogleAdsClient | None = None,
         semrush_client: SEMrushClient | None = None,
     ):
         self.session = session
-        self.facebook_client = facebook_client or FacebookAdsClient()
-        self.google_ads_client = google_ads_client or GoogleAdsClient()
+        # self.facebook_client = facebook_client or FacebookAdsClient()
+        # self.google_ads_client = google_ads_client or GoogleAdsClient()
         self.semrush_client = semrush_client or SEMrushClient()
         self.calculator = MetricsCalculator()
 
@@ -1312,4 +1312,13 @@ class AnalyticsService:
                 )
 
         return valid_metrics
+    
+    async def log_retry_attempt(self, request_id, attempt, error):
+        retry_log = AnalyticsRetryLog(
+            request_id=request_id,
+            attempt_number=attempt,
+            error_message=error
+        )
+        self.session.add(retry_log)
+        await self.session.commit()
 

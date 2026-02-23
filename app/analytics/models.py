@@ -174,3 +174,12 @@ class CampaignAnalytics(Base):
     file_info = Column(JSONB, nullable=True)
     raw_data = Column(JSONB, nullable=True)
     created_at = Column(DateTime, default=func.now())
+
+class AnalyticsRetryLog(Base):
+    __tablename__ = "analytics_retry_logs"
+
+    id = Column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    request_id = Column(UUID(as_uuid=True), ForeignKey("analytics_requests.id"))
+    attempt_number = Column(Integer)
+    error_message = Column(Text)
+    created_at = Column(DateTime, default=datetime.utcnow)

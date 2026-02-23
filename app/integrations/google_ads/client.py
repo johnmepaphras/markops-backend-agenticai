@@ -17,11 +17,12 @@ settings = get_settings()
 class GoogleAdsClient(BaseIntegration):
     """Client for Google Ads API integration."""
 
-    def __init__(self):
+    def __init__(self, credentials: dict, customer_id: str):
         """Initialize Google Ads client."""
         super().__init__()
-        self.client: GoogleAdsAPIClient | None = None
-        self.customer_id = settings.google_ads_customer_id
+        self.client = None
+        self.credentials = credentials
+        self.customer_id = customer_id
 
     async def authenticate(self) -> bool:
         """
@@ -32,10 +33,10 @@ class GoogleAdsClient(BaseIntegration):
         """
         try:
             credentials = {
-                "developer_token": settings.google_ads_developer_token,
-                "client_id": settings.google_ads_client_id,
-                "client_secret": settings.google_ads_client_secret,
-                "refresh_token": settings.google_ads_refresh_token,
+                "developer_token": self.credentials["GOOGLE_ADS_DEVELOPER_TOKEN"],
+                "client_id": self.credentials["GOOGLE_ADS_CLIENT_ID"],
+                "client_secret": self.credentials["GOOGLE_ADS_CLIENT_SECRET"],
+                "refresh_token": self.credentials["GOOGLE_ADS_REFRESH_TOKEN"],
                 "use_proto_plus": True,
             }
             

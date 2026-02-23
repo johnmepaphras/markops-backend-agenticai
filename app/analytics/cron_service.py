@@ -1,17 +1,21 @@
+import asyncio
 import os
 import logging
 from datetime import datetime, timedelta
 import uuid
 import pandas as pd
 import pytz
-from sqlalchemy import UUID
+from sqlalchemy import UUID, select
+from sqlalchemy.orm import selectinload
 
 from app.analytics.metric_registry import METRIC_REGISTRY
 from app.analytics.processors.metrics import MetricsCalculator
 from app.analytics.schemas import AnalyticsComputeRequest
 from app.analytics.service import AnalyticsService
+from app.auth.models import Client
 from app.config import get_settings
 from app.database import AsyncSessionLocal
+from sqlalchemy.ext.asyncio import AsyncSession
 from app.integrations.facebook_ads.client import FacebookAdsClient
 from app.integrations.google_ads.client import GoogleAdsClient
 from app.tasks.analytics_source import FileAnalyticsSource
@@ -23,6 +27,9 @@ settings = get_settings()
 
 IST = pytz.timezone("Asia/Kolkata")
 
+MAX_RETRIES = 3
+RETRY_DELAY = 5  # seconds
+
 def get_yesterday_dates():
     now = datetime.now(IST)
     yesterday = now.date() - timedelta(days=1)
@@ -33,17 +40,49 @@ async def fetch_google_analytics_data():
     try:
         print("Running GA fetch at:", datetime.utcnow())
         start_date, end_date = get_yesterday_dates()
-        #we need to loop through profiles based on the credentials and account_id will be dynamic
-        payload = AnalyticsComputeRequest(
-            source_type ="google_analytics",
-            metrics = ['ctr', 'cpc', 'roas', 'conversion_rate', 'cac', 'cpm', 'aov'],
-            account_id = "acdfb25c-e2cf-481c-9cb8-cc54f124afe8",
-            filters = {
-                "start_date": start_date,
-                "end_date": end_date,
-            }
-        )
-        await run_analytics(payload)
+        async with AsyncSessionLocal() as session:
+            result = await session.execute(
+                select(Client)
+                .where(Client.is_active == True)
+                .options(selectinload(Client.profiles))
+            )
+
+            clients = result.scalars().unique().all()
+            for client in clients:
+                for profile in client.profiles:
+                    if not profile.is_active:
+                        continue
+
+                    if not profile.credentials:
+                        continue
+
+                    is_google_verified = profile.credentials.get("is_google_verified")
+
+                    if not is_google_verified:
+                        continue
+
+                    account_id = client.id
+
+                    if not account_id:
+                        continue
+
+                    print('sending request')
+                    payload = AnalyticsComputeRequest(
+                        source_type="google_analytics",
+                        metrics=['ctr', 'cpc', 'roas', 'conversion_rate', 'cac', 'cpm', 'aov'],
+                        account_id=str(account_id),
+                        credentials=profile.credentials,
+                        filters={
+                            "start_date": start_date,
+                            "end_date": end_date,
+                        }
+                    )
+
+                    await run_analytics(payload)
+
+                    logger.info(
+                        f"GA fetched for client={client.name}, profile={profile.name}"
+                    )
         logger.info("Google Analytics data fetched successfully")
 
     except Exception as e:
@@ -53,17 +92,49 @@ async def fetch_facebook_analytics_data():
     try:
         print("Running FA fetch at:", datetime.utcnow())
         start_date, end_date = get_yesterday_dates()
-        #we need to loop through profiles based on the credentials and account_id will be dynamic
-        payload = AnalyticsComputeRequest(
-            source_type ="facebook_ads",
-            metrics = ['ctr', 'cpc', 'roas', 'conversion_rate', 'cac', 'cpm', 'aov'],
-            account_id = "acdfb25c-e2cf-481c-9cb8-cc54f124afe8",
-            filters = {
-                "start_date": start_date,
-                "end_date": end_date,
-            }
-        )
-        await run_analytics(payload)
+        async with AsyncSessionLocal() as session:
+            result = await session.execute(
+                select(Client)
+                .where(Client.is_active == True)
+                .options(selectinload(Client.profiles))
+            )
+
+            clients = result.scalars().unique().all()
+            for client in clients:
+                for profile in client.profiles:
+                    if not profile.is_active:
+                        continue
+
+                    if not profile.credentials:
+                        continue
+
+                    is_facebook_verified = profile.credentials.get("is_facebook_verified")
+
+                    if not is_facebook_verified:
+                        continue
+
+                    account_id = client.id
+
+                    if not account_id:
+                        continue
+
+                    print('sending request')
+                    payload = AnalyticsComputeRequest(
+                        source_type ="facebook_ads",
+                        metrics=['ctr', 'cpc', 'roas', 'conversion_rate', 'cac', 'cpm', 'aov'],
+                        account_id=str(account_id),
+                        credentials=profile.credentials,
+                        filters={
+                            "start_date": start_date,
+                            "end_date": end_date,
+                        }
+                    )
+
+                    await run_analytics(payload)
+
+                    logger.info(
+                        f"Facebook Analytics client={client.name}, profile={profile.name}"
+                    )
         logger.info("Facebook Analytics data fetched successfully")
 
     except Exception as e:
@@ -98,40 +169,61 @@ async def run_analytics(payload: AnalyticsComputeRequest):
         request_id = await service.create_analytics_request(payload)
         request = await service.get_request(request_id)
         print(3)
-        await service.update_status(request, "RUNNING")
-        print(4)
-        try:
-            df = await resolve_source(request)
-            print(5)
-            df = normalize_columns(df)
-            print('after normalize column')
-            print(6)
-            df = service.apply_filters(df, request.filters)
-            valid_metrics = filter_valid_metrics(df, request.metrics)
-            if valid_metrics:
-                results = service.compute_metrics(df, valid_metrics)
-                print('results')
-                await service.store_results(request.id, results)
-                print('stored results')
-            else:
-                print("No valid metrics to compute. Skipping metric calculation.")
-            graphs = service.generate_graphs(df, valid_metrics)
-            print('graphs')
-            summary_metrics = MetricsCalculator.calculate_summary_metrics(df)
-            print('summary_metrics')
+        attempt = 0
+        last_exception = None
+        while attempt < MAX_RETRIES:
+            try:
+                attempt += 1
+                print(f"Attempt {attempt} started")
+                await service.update_status(request, "RUNNING")
+                print(4)
+                credentials = payload.credentials
+                df = await resolve_source(request, credentials)
+                print(5)
+                df = normalize_columns(df)
+                print('after normalize column')
+                print(6)
+                df = service.apply_filters(df, request.filters)
+                valid_metrics = filter_valid_metrics(df, request.metrics)
+                if valid_metrics:
+                    results = service.compute_metrics(df, valid_metrics)
+                    print('results')
+                    await service.store_results(request.id, results)
+                    print('stored results')
+                else:
+                    print("No valid metrics to compute. Skipping metric calculation.")
+                graphs = service.generate_graphs(df, valid_metrics)
+                print('graphs')
+                summary_metrics = MetricsCalculator.calculate_summary_metrics(df)
+                print('summary_metrics')
 
-            await service.store_graphs(request.id, graphs)
-            print('stored graphs')
-            await service.store_results(request.id, summary_metrics)
-            print('stored summary_metrics')
-            print('Campaign Level Data Analytics')
-            await service.process_and_store_campaigns(df, request)
-            await service.update_status(request, "COMPLETED")
+                await service.store_graphs(request.id, graphs)
+                print('stored graphs')
+                await service.store_results(request.id, summary_metrics)
+                print('stored summary_metrics')
+                print('Campaign Level Data Analytics')
+                await service.process_and_store_campaigns(df, request)
+                await service.update_status(request, "COMPLETED")
+                return
 
-        except Exception as e:
-            await service.fail_request(request.id, str(e))
+            except Exception as e:
+                last_exception = e
+                print(f"Attempt {attempt} failed: {str(e)}")
 
-async def resolve_source(request):
+                # Store intermediate failure log
+                await service.log_retry_attempt(
+                    request.id,
+                    attempt,
+                    str(e)
+                )
+
+                if attempt < MAX_RETRIES:
+                    await asyncio.sleep(RETRY_DELAY)  # optional delay before retry
+                else:
+                    break
+        await service.fail_request(request.id, str(e))
+
+async def resolve_source(request, credentials: dict):
     async with AsyncSessionLocal() as session:
         service = AnalyticsService(session)
         print(4)
@@ -147,6 +239,7 @@ async def resolve_source(request):
             print(5)
             print('getting google data')
             df = await fetch_google_ads_dataframe(
+                credentials=credentials,
                 start_date=request.filters["start_date"],
                 end_date=request.filters["end_date"],
             )
@@ -173,6 +266,7 @@ async def resolve_source(request):
             print(5)
             print('getting facebook data')
             df = await fetch_facebook_ads_dataframe(
+                credentials=credentials,
                 start_date=request.filters["start_date"],
                 end_date=request.filters["end_date"],
             )
@@ -199,16 +293,16 @@ async def resolve_source(request):
         raise ValueError("Unsupported source type")
 
 async def fetch_facebook_ads_dataframe(
+    credentials: dict,
     start_date: str,
     end_date: str,
 ) -> pd.DataFrame:
 
     print('sent request to facebook')
-    print(start_date)
-    print(end_date)
-    async with FacebookAdsClient() as client:
+    account_id = credentials["FACEBOOK_APP_ID"]
+    async with FacebookAdsClient(credentials) as client:
         rows = await client.fetch_insights_df(
-            account_id=settings.facebook_app_id,
+            account_id=account_id,
             date_from=start_date,
             date_to=end_date,
         )
@@ -216,12 +310,14 @@ async def fetch_facebook_ads_dataframe(
     return pd.DataFrame(rows)
 
 async def fetch_google_ads_dataframe(
+    credentials: dict,
     start_date: str,
     end_date: str,
 ) -> pd.DataFrame:
 
     print('sent request to google')
-    async with GoogleAdsClient() as client:
+    customer_id = credentials["GOOGLE_ADS_CUSTOMER_ID"]
+    async with GoogleAdsClient(credentials, customer_id) as client:
         rows = await client.sync(date_from=start_date, date_to=end_date)
 
     return pd.DataFrame(rows)
