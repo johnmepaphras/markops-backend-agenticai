@@ -1148,7 +1148,7 @@ class AnalyticsService:
                 print('here in fallback')
                 fallback_stmt = (
                     select(AnalyticsRequest)
-                    .where(AnalyticsRequest.client_id == client_id)
+                    .where(AnalyticsRequest.account_id == client_id)
                     .order_by(AnalyticsRequest.created_at.desc())
                 )
 
@@ -1157,7 +1157,7 @@ class AnalyticsService:
 
             if not analytics_request:
                 raise HTTPException(
-                    status_code=status.HTTP_404_NOT_FOUND,
+                    status_code=404,
                     detail="No dashboard data found for this client",
                 )
 
@@ -1201,7 +1201,7 @@ class AnalyticsService:
 
         except SQLAlchemyError as e:
             raise HTTPException(
-                status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+                status_code=500,
                 detail=f"Database error: {str(e)}",
             )
 
