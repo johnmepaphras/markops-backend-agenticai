@@ -16,6 +16,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.exc import SQLAlchemyError
 from uuid import UUID
 
+from app.ai.schemas import CampaignReport
 from app.analytics.metric_registry import METRIC_REGISTRY
 from app.analytics.models import AnalyticsGraph, AnalyticsRequest, AnalyticsResult, AnalyticsRetryLog, CampaignAnalytics, ReportUpload
 from app.analytics.processors.metrics import MetricsCalculator
@@ -1320,4 +1321,23 @@ class AnalyticsService:
         )
         self.session.add(retry_log)
         await self.session.commit()
+
+    async def send_data_to_ai(self, client_id: str, campaign_id: str, start_dt: date, end_dt: date):
+        data = await AnalyticsService.calculate_data_more_than_one_day(self, client_id, campaign_id, start_dt, end_dt)
+        cleaned_data = AnalyticsService.clean_numpy_types(data)
+
+        report = CampaignReport(**cleaned_data)
+        markdown_data = report.to_markdown()
+        return markdown_data
+
+    @staticmethod
+    def clean_numpy_types(data):
+        if isinstance(data, dict):
+            return {k: AnalyticsService.clean_numpy_types(v) for k, v in data.items()}
+        elif isinstance(data, list):
+            return [AnalyticsService.clean_numpy_types(v) for v in data]
+        elif isinstance(data, np.generic):
+            return data.item()
+        else:
+            return data
 
