@@ -2,15 +2,22 @@
 
 import uuid
 
-from fastapi import APIRouter, HTTPException, status
+from datetime import date, datetime, timedelta
+from fastapi import APIRouter, HTTPException, status, Depends
 from pydantic import BaseModel
+from typing import Annotated, Optional
+from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.ai.graph.workflows import process_query
 from app.ai.models import Conversation, Message
-from app.auth.permissions import CurrentUser
+from app.ai.schemas import ReportRequest
+from app.ai.service import AIService
+from app.analytics.service import AnalyticsService
+from app.auth.permissions import CurrentUser, require_role, CurrentClientId
 from app.dependencies import DBSession
 from app.logging_config import get_logger
 from sqlalchemy import select
+from app.database import get_db
 
 logger = get_logger(__name__)
 router = APIRouter()
@@ -39,6 +46,18 @@ class ConversationResponse(BaseModel):
     created_at: str
     message_count: int
 
+    
+async def get_analytics_service(
+    session: Annotated[AsyncSession, Depends(get_db)]
+) -> AnalyticsService:
+    """Dependency to get AIService instance."""
+    return AnalyticsService(session=session)
+
+async def get_ai_service(
+    session: Annotated[AsyncSession, Depends(get_db)]
+) -> AIService:
+    """Dependency to get AIService instance."""
+    return AIService(session=session)
 
 # Endpoints
 @router.post("/chat", response_model=ChatResponse)
@@ -217,3 +236,26 @@ async def delete_conversation(
 
     await db.delete(conversation)
     await db.commit()
+
+@router.post('/ask', response_model=None)
+async def ask_agent(
+        client_id: CurrentClientId,
+        request: ReportRequest, 
+        service: AIService = Depends(get_ai_service),
+        analytics_service: AIService = Depends(get_analytics_service),
+        _: dict = Depends(require_role("analyst", "clientadmin", "admin", "user", "viewer", "superadmin")),
+    ):
+    try:
+        start_dt = datetime.strptime(request.start_date, "%Y-%m-%d").date()
+        end_dt = datetime.strptime(request.end_date, "%Y-%m-%d").date()
+        markdown_data = await analytics_service.send_data_to_ai(str(client_id), request.campaign_id, start_dt, end_dt)
+        print(markdown_data)
+        prompt = f"""
+        Based on the following campaign performance data, generate a business summary.
+
+        {markdown_data}
+        """
+        response = await service.handle_query(prompt)
+        return {"response": response}
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=str(e))
