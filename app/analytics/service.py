@@ -1,5 +1,6 @@
 """Service for analytics data aggregation and processing."""
 
+import asyncio
 import os
 from datetime import date, datetime, timedelta
 from typing import Any, Optional
@@ -514,7 +515,6 @@ class AnalyticsService:
             file: UploadFile,
             clientId: str,
         ) -> dict:
-            print('here')
 
             if not file.filename.endswith((".xls", ".xlsx")):
                 raise HTTPException(status_code=400, detail="Invalid file type")
@@ -570,7 +570,6 @@ class AnalyticsService:
             report_type: str,
             clientId: str,
         ) -> dict:
-            print('here')
 
             record = {
                 "report_type": report_type,
@@ -675,7 +674,6 @@ class AnalyticsService:
         self.session.add(request)
         await self.session.commit()
 
-        print('here')
         return request.id
 
 
@@ -733,7 +731,6 @@ class AnalyticsService:
     request_id: UUID,
     results: dict[str, float],
     ):
-        print('here in results')
         rows = [
             AnalyticsResult(
                 id=uuid.uuid4(),
@@ -775,15 +772,11 @@ class AnalyticsService:
     self,
     file_id: int,
     ) -> str:
-        print(5)
-        print(file_id)
         result = await self.session.execute(
             select(ReportUpload.row_data)
             .where(ReportUpload.id == file_id)
         )
         row_data = result.scalar_one_or_none()
-        print('blob_url')
-        print(row_data)
 
         if not row_data:
             raise ValueError("File not found")
@@ -791,24 +784,20 @@ class AnalyticsService:
         return row_data["blob_url"]
     
     async def get_request(self, request_id: uuid.UUID):
-        print('here fetch request')
         stmt = select(AnalyticsRequest).where(
             AnalyticsRequest.id == request_id
         )
         result = await self.session.execute(stmt)
         request = result.scalar_one_or_none()
-        print('here fetch request 1')
         if not request:
             raise HTTPException(
                 status_code=404,
                 detail=f"Analytics request {request_id} not found",
             )
-        print(request)
 
         return request
     
     def apply_filters(self, df: pd.DataFrame, filters: dict | None) -> pd.DataFrame:
-        print('here apply_filters')
         if not filters:
             return df
 
@@ -957,29 +946,43 @@ class AnalyticsService:
             )
             campaign_name = names[0] if names else None
 
-            summary_metrics = MetricsCalculator.calculate_summary_metrics(campaign_df)
+            summary_metrics = await asyncio.to_thread(
+                MetricsCalculator.calculate_summary_metrics,
+                campaign_df,
+            )
 
             valid_metrics = AnalyticsService.filter_valid_metrics(df, request.metrics)
             results = {}
             if valid_metrics:
-                results = AnalyticsService.compute_metrics(self, campaign_df, valid_metrics)
-            else:
-                print("No valid metrics to compute. Skipping metric calculation.")
+                results = await asyncio.to_thread(
+                    AnalyticsService.compute_metrics,
+                    self,
+                    campaign_df,
+                    valid_metrics,
+                )
 
             combined_metrics = {
                 **summary_metrics,
                 **results
             }
 
-            graphs = AnalyticsService.generate_campaign_graphs(campaign_df)
+            graphs = await asyncio.to_thread(
+                AnalyticsService.generate_campaign_graphs,
+                campaign_df,
+            )
 
             file_name = f"{request.source_type}{campaign_id}"
 
-            local_file_path = AnalyticsService.save_campaign_df_to_excel(campaign_df, file_name)
+            local_file_path = await asyncio.to_thread(
+                AnalyticsService.save_campaign_df_to_excel,
+                campaign_df,
+                file_name,
+            )
 
-            blob_url = upload_file_to_blob(
-                local_file_path=local_file_path,
-                clientId=request.account_id,
+            blob_url = await asyncio.to_thread(
+                upload_file_to_blob,
+                local_file_path,
+                request.account_id,
             )
 
             file_info = {
@@ -1011,7 +1014,7 @@ class AnalyticsService:
                         pl.col("date").cast(pl.Utf8)
                     )
 
-                raw_data = df_for_json.to_dicts()
+                raw_data = await asyncio.to_thread(df_for_json.to_dicts)
             else:
                 raw_data = []
            
@@ -1100,8 +1103,6 @@ class AnalyticsService:
         results = {}
         if valid_metrics:
             results = AnalyticsService.compute_metrics(self, df, valid_metrics)
-        else:
-            print("No valid metrics to compute. Skipping metric calculation.")
 
         graphs = AnalyticsService.generate_graphs(self, df, valid_metrics)
         summary_metrics = MetricsCalculator.calculate_summary_metrics(df)
@@ -1145,7 +1146,6 @@ class AnalyticsService:
             analytics_request = result.scalars().first()
 
             if not analytics_request:
-                print('here in fallback')
                 fallback_stmt = (
                     select(AnalyticsRequest)
                     .where(AnalyticsRequest.account_id == client_id)
@@ -1298,7 +1298,6 @@ class AnalyticsService:
             metric_config = METRIC_REGISTRY.get(metric)
 
             if not metric_config:
-                print(f"Metric '{metric}' not registered. Skipping.")
                 continue
 
             required_columns = set(metric_config["requires"])
@@ -1307,7 +1306,7 @@ class AnalyticsService:
                 valid_metrics.append(metric)
             else:
                 missing = required_columns - available_columns
-                print(
+                logger.info(
                     f"Skipping metric '{metric}' — missing columns: {missing}"
                 )
 
