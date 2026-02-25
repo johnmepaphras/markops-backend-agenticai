@@ -1003,6 +1003,7 @@ class AnalyticsService:
                 "cpc",
                 "ctr",
                 "cpm", #optional fb
+                "campaign_status",
             ]
 
             available_cols = [col for col in required_cols if col in campaign_df.columns]
@@ -1328,7 +1329,10 @@ class AnalyticsService:
 
         report = CampaignReport(**cleaned_data)
         markdown_data = report.to_markdown()
-        return markdown_data
+        return {
+            "markdown_data": markdown_data,
+            "data": data
+        }
 
     @staticmethod
     def clean_numpy_types(data):
