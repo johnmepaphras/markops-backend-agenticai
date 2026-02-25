@@ -13,7 +13,7 @@ METRIC_REGISTRY: dict[str, dict] = {
     },
     "roas": {
         "func": MetricsCalculator.calculate_roas,
-        "requires": ["revenue", "cost"],
+        "requires": ["conversions_value", "cost"],
     },
     "conversion_rate": {
         "func": MetricsCalculator.calculate_conversion_rate,
@@ -29,6 +29,6 @@ METRIC_REGISTRY: dict[str, dict] = {
     },
     "aov": {
         "func": MetricsCalculator.calculate_aov,
-        "requires": ["revenue", "conversions"],
+        "requires": ["conversions_value", "conversions"],
     },
 }

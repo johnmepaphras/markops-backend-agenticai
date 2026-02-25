@@ -195,9 +195,8 @@ async def run_analytics(payload: AnalyticsComputeRequest):
 
                 await service.store_graphs(request.id, graphs)
                 await service.store_results(request.id, summary_metrics)
-                asyncio.to_thread(
-                    service.process_and_store_campaigns, df, request
-                )
+
+                await service.process_and_store_campaigns(df, request)
                 await service.update_status(request, "COMPLETED")
                 return
 
@@ -291,7 +290,6 @@ async def fetch_google_ads_dataframe(
     start_date: str,
     end_date: str,
 ) -> pd.DataFrame:
-
     customer_id = credentials["GOOGLE_ADS_CUSTOMER_ID"]
     async with GoogleAdsClient(credentials, customer_id) as client:
         rows = await client.sync(date_from=start_date, date_to=end_date)

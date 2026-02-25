@@ -248,14 +248,17 @@ async def ask_agent(
     try:
         start_dt = datetime.strptime(request.start_date, "%Y-%m-%d").date()
         end_dt = datetime.strptime(request.end_date, "%Y-%m-%d").date()
-        markdown_data = await analytics_service.send_data_to_ai(str(client_id), request.campaign_id, start_dt, end_dt)
-        print(markdown_data)
+        result = await analytics_service.send_data_to_ai(str(client_id), request.campaign_id, start_dt, end_dt)
+        markdown_data = result["markdown_data"]
         prompt = f"""
         Based on the following campaign performance data, generate a business summary.
 
         {markdown_data}
         """
         response = await service.handle_query(prompt)
-        return {"response": response}
+        return {
+            "response": response.content,
+            "data": result["data"]
+        }
     except Exception as e:
         raise HTTPException(status_code=500, detail=str(e))

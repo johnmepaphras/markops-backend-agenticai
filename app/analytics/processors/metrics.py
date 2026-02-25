@@ -45,12 +45,12 @@ class MetricsCalculator:
         return cost / clicks
 
     @staticmethod
-    def calculate_roas(revenue: float, cost: float) -> float:
+    def calculate_roas(conversions_value: float, cost: float) -> float:
         """
         Calculate Return on Ad Spend.
         
         Args:
-            revenue: Total revenue
+            conversions_value: Total conversions_value
             cost: Total cost
             
         Returns:
@@ -58,7 +58,7 @@ class MetricsCalculator:
         """
         if cost == 0:
             return 0.0
-        return revenue / cost
+        return conversions_value / cost
 
     @staticmethod
     def calculate_conversion_rate(conversions: int | float, clicks: int | float) -> float:
@@ -109,12 +109,12 @@ class MetricsCalculator:
         return (cost / impressions) * 1000
 
     @staticmethod
-    def calculate_aov(revenue: float, conversions: int | float) -> float:
+    def calculate_aov(conversions_value: float, conversions: int | float) -> float:
         """
         Calculate Average Order Value.
         
         Args:
-            revenue: Total revenue
+            conversions_value: Total conversions_value
             conversions: Number of conversions
             
         Returns:
@@ -122,7 +122,7 @@ class MetricsCalculator:
         """
         if conversions == 0:
             return 0.0
-        return revenue / conversions
+        return conversions_value / conversions
 
     @staticmethod
     def process_campaign_metrics(metrics_data: list[dict[str, Any]]) -> pl.DataFrame:
@@ -167,7 +167,7 @@ class MetricsCalculator:
             .alias("cac"),
             # ROAS
             pl.when(pl.col("cost") > 0)
-            .then(pl.col("revenue") / pl.col("cost"))
+            .then(pl.col("conversions_value") / pl.col("cost"))
             .otherwise(0.0)
             .alias("roas"),
         ])
@@ -212,7 +212,7 @@ class MetricsCalculator:
             pl.col("clicks").sum(),
             pl.col("cost").sum(),
             pl.col("conversions").sum(),
-            pl.col("revenue").sum(),
+            pl.col("conversions_value").sum(),
         ])
 
         # Recalculate derived metrics
@@ -230,7 +230,7 @@ class MetricsCalculator:
             .otherwise(0.0)
             .alias("cac"),
             pl.when(pl.col("cost") > 0)
-            .then(pl.col("revenue") / pl.col("cost"))
+            .then(pl.col("conversions_value") / pl.col("cost"))
             .otherwise(0.0)
             .alias("roas"),
         ])
@@ -270,7 +270,7 @@ class MetricsCalculator:
             pl.col("clicks").sum().alias("clicks"),
             pl.col("cost").sum().alias("cost"),
             pl.col("conversions").sum().alias("conversions"),
-            pl.col("revenue").sum().alias("revenue"),
+            pl.col("conversions_value").sum().alias("conversions_value"),
         ]).to_dicts()[0]
 
         previous_agg = previous_df.select([
@@ -278,7 +278,7 @@ class MetricsCalculator:
             pl.col("clicks").sum().alias("clicks"),
             pl.col("cost").sum().alias("cost"),
             pl.col("conversions").sum().alias("conversions"),
-            pl.col("revenue").sum().alias("revenue"),
+            pl.col("conversions_value").sum().alias("conversions_value"),
         ]).to_dicts()[0]
 
         # Calculate changes
@@ -288,7 +288,7 @@ class MetricsCalculator:
             "changes": {},
         }
 
-        for metric in ["impressions", "clicks", "cost", "conversions", "revenue"]:
+        for metric in ["impressions", "clicks", "cost", "conversions", "conversions_value"]:
             current_val = current_agg[metric]
             previous_val = previous_agg[metric]
             
@@ -331,7 +331,7 @@ class MetricsCalculator:
             "clicks": "clicks",
             "conversions": "conversions",
             "campaign_id": "campaign_id",
-            "status": "status",
+            "campaign_status": "status",
         }
 
         if not isinstance(df, pl.DataFrame):
@@ -365,7 +365,7 @@ class MetricsCalculator:
         # -------------------------
         if "status" in df.columns:
             active_campaigns = (
-                df.filter(pl.col("status") == "ACTIVE")
+                df.filter(pl.col("campaign_status") == "ENABLED")
                 .select(pl.col("campaign_id").n_unique())
                 .item()
             )
