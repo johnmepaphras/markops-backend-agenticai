@@ -71,6 +71,7 @@ async def fetch_google_analytics_data():
                         metrics=['ctr', 'cpc', 'roas', 'conversion_rate', 'cac', 'cpm', 'aov'],
                         account_id=str(account_id),
                         credentials=profile.credentials,
+                        profile_id=str(profile.id),
                         filters={
                             "start_date": start_date,
                             "end_date": end_date,
@@ -122,6 +123,7 @@ async def fetch_facebook_analytics_data():
                         metrics=['ctr', 'cpc', 'roas', 'conversion_rate', 'cac', 'cpm', 'aov'],
                         account_id=str(account_id),
                         credentials=profile.credentials,
+                        profile_id=str(profile.id),
                         filters={
                             "start_date": start_date,
                             "end_date": end_date,

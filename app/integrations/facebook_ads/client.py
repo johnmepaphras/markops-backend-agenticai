@@ -151,6 +151,10 @@ class FacebookAdsClient(BaseIntegration):
         
         return [dict(ad) for ad in ads]
 
+    async def get_account_currency(self, account: AdAccount) -> str:
+        account_data = account.api_get(fields=["currency"])
+        return account_data.get("currency", "USD")
+
     async def get_insights(
         self,
         account: AdAccount,
@@ -205,6 +209,7 @@ class FacebookAdsClient(BaseIntegration):
             metrics.append({
                 "campaign_id": row.get("campaign_id"),
                 "campaign_name": row.get("campaign_name"),
+                "campaign_status": row.get("campaign_status") or row.get("effective_status"),
                 "impressions": FacebookAdsClient.to_int(row.get("impressions")),
                 "clicks": FacebookAdsClient.to_int(row.get("clicks")),
                 "cost": FacebookAdsClient.to_float(row.get("spend")),
@@ -277,6 +282,8 @@ class FacebookAdsClient(BaseIntegration):
 
         account = AdAccount(f"act_{account_id}")
 
+        currency = await self.get_account_currency(account)
+
         insights = await self.get_insights(
             account=account,
             date_from=date_from,
@@ -286,6 +293,9 @@ class FacebookAdsClient(BaseIntegration):
 
         if not insights:
             return pd.DataFrame()
+
+        for row in insights:
+            row["currency"] = currency
 
         df = pd.DataFrame(insights)
 

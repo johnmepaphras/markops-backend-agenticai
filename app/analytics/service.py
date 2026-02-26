@@ -667,6 +667,7 @@ class AnalyticsService:
             source_type=payload.source_type,
             source_id=payload.source_id,
             account_id=payload.account_id,
+            profile_id=payload.profile_id,
             metrics=payload.metrics,
             filters = payload.filters.model_dump(mode="json") if payload.filters else None,
             status="PENDING",
@@ -1004,6 +1005,7 @@ class AnalyticsService:
                 "ctr",
                 "cpm", #optional fb
                 "campaign_status",
+                "currency",
             ]
 
             available_cols = [col for col in required_cols if col in campaign_df.columns]
@@ -1023,6 +1025,7 @@ class AnalyticsService:
             campaign_record = CampaignAnalytics(
                 id=uuid.uuid4(),
                 analytics_request_id=request.id,
+                profile_id = request.profile_id,
                 client_id = request.account_id,
                 campaign_id=str(campaign_id),
                 campaign_name=campaign_name,
@@ -1097,6 +1100,10 @@ class AnalyticsService:
 
         if not all_raw_data:
             return {}
+        
+        currency = 'INR'
+        if all_raw_data[0]["currency"]:
+            currency = all_raw_data[0]["currency"]
 
         df = pd.DataFrame(all_raw_data)
 
@@ -1115,6 +1122,7 @@ class AnalyticsService:
         return {
             "client_id": client_id,
             "campaign_id": campaign_id,
+            "currency": currency,
             "campaign_name": campaigns[0].campaign_name,
             "source_type": campaigns[0].source_type,
             "metrics": combined_metrics,

@@ -120,6 +120,7 @@ class AnalyticsComputeRequest(BaseModel):
     account_id: Optional[str] = None
     filters: Optional[AnalyticsFilters] = None
     credentials: dict | None = None
+    profile_id: str
 
 
 class AnalyticsResponse(BaseModel):
