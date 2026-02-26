@@ -13,6 +13,12 @@ from app.logging_config import get_logger
 logger = get_logger(__name__)
 settings = get_settings()
 
+MICROS_DIVISOR = 1_000_000
+
+def micros_to_currency(value: int | None) -> float:
+    if not value:
+        return 0.0
+    return round(value / MICROS_DIVISOR, 6)
 
 class GoogleAdsClient(BaseIntegration):
     """Client for Google Ads API integration."""
@@ -221,6 +227,7 @@ class GoogleAdsClient(BaseIntegration):
 
         query = f"""
             SELECT
+                customer.currency_code,
                 campaign.id,
                 campaign.name,
                 campaign.status,
@@ -242,17 +249,22 @@ class GoogleAdsClient(BaseIntegration):
             metrics = []
             
             for row in response:
+                currency = row.customer.currency_code
+
+                cost = micros_to_currency(row.metrics.cost_micros)
+                cpc = micros_to_currency(row.metrics.average_cpc)
                 metrics.append({
+                    "currency": currency,
                     "campaign_id": row.campaign.id,
                     "campaign_name": row.campaign.name,
                     "campaign_status": row.campaign.status.name,
                     "date": row.segments.date,
                     "impressions": row.metrics.impressions,
                     "clicks": row.metrics.clicks,
-                    "cost": row.metrics.cost_micros / 1000000,
+                    "cost": cost,
                     "conversions": row.metrics.conversions,
                     "conversions_value": row.metrics.conversions_value,
-                    "cpc": row.metrics.average_cpc / 1000000 if row.metrics.average_cpc else 0,
+                    "cpc": cpc,
                     "ctr": row.metrics.ctr,
                 })
             

@@ -122,6 +122,7 @@ class AnalyticsRequest(Base):
     source_type = Column(String, nullable=False)
     source_id = Column(Integer, nullable=True)  # file_id
     account_id = Column(String, nullable=True)  # GA / FB
+    profile_id = Column(String, nullable=True)
     metrics = Column(ARRAY(String), nullable=False)
     filters = Column(JSON)
     status = Column(String, default="PENDING")
@@ -164,6 +165,7 @@ class CampaignAnalytics(Base):
         UUID(as_uuid=True),
         ForeignKey("analytics_requests.id", ondelete="CASCADE"),
     )
+    profile_id = Column(String, nullable=True)
     client_id = Column(String, nullable=False)
     campaign_id = Column(String, nullable=False)
     campaign_name = Column(String, nullable=True)
