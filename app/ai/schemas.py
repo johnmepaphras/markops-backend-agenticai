@@ -1,7 +1,7 @@
 from datetime import date
 from typing import Any, Dict, List, Literal, Optional
 
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 class ReportRequest(BaseModel):
     # query: str
@@ -39,3 +39,18 @@ class CampaignReport(BaseModel):
             md += f"- **{key}:** {value}\n"
 
         return md
+
+class AlertItem(BaseModel):
+    title: str = Field(..., description="Short alert headline")
+    description: str = Field(..., description="Why this alert was triggered")
+    severity: str = Field(..., description="low | medium | high | critical")
+    metric: Optional[str] = Field(None, description="Related metric name")
+    current_value: Optional[float] = None
+    previous_value: Optional[float] = None
+    change_percentage: Optional[float] = None
+    # suggested_action: Optional[str] = None
+
+
+class CampaignSummaryResponse(BaseModel):
+    summary: str = Field(..., description="Business level campaign summary")
+    alerts: List[AlertItem] = Field(default_factory=list)

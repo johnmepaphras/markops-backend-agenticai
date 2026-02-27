@@ -16,7 +16,7 @@ def get_llm(llm='azure-4omini', temperature=0.0):
                         id=os.getenv("AZURE_DEPLOYMENT_NAME"),
                         api_key=os.getenv("AZURE_OPENAI_API_KEY"),
                         azure_endpoint=os.getenv("AZURE_OPENAI_ENDPOINT"),
-                        api_version="2024-02-15-preview",
+                        api_version="2024-08-01-preview",
                         timeout=50,
                         max_retries=1,
                         )
@@ -26,7 +26,7 @@ def get_llm(llm='azure-4omini', temperature=0.0):
                         id=os.getenv("AZURE_DEPLOYMENT_NAME"),
                         api_key=os.getenv("AZURE_OPENAI_API_KEY"),
                         azure_endpoint=os.getenv("AZURE_OPENAI_ENDPOINT"),
-                        api_version="2024-02-15-preview",
+                        api_version="2024-08-01-preview",
                         timeout=50,
                         max_retries=1,
                         # model_kwargs={'parallel_tool_calls': False}

@@ -1,9 +1,10 @@
 """Service for analytics data aggregation and processing."""
 
+import json
 import asyncio
 import os
 from datetime import date, datetime, timedelta
-from typing import Any, Optional
+from typing import Any, List, Optional
 import uuid
 import warnings
 
@@ -18,7 +19,7 @@ from uuid import UUID
 
 from app.ai.schemas import CampaignReport
 from app.analytics.metric_registry import METRIC_REGISTRY
-from app.analytics.models import AnalyticsGraph, AnalyticsRequest, AnalyticsResult, AnalyticsRetryLog, CampaignAnalytics, ReportUpload
+from app.analytics.models import AIReport, AnalyticsGraph, AnalyticsRequest, AnalyticsResult, AnalyticsRetryLog, CampaignAnalytics, ReportUpload
 from app.analytics.processors.metrics import MetricsCalculator
 from app.analytics.schemas import (
     CampaignPerformance,
@@ -37,6 +38,8 @@ from app.utils.blob_storage import upload_file_to_blob
 
 logger = get_logger(__name__)
 
+def json_safe(data):
+    return json.loads(json.dumps(data, default=str))
 
 class AnalyticsService:
     """Service for coordinating analytics data fetching and processing."""
@@ -1101,9 +1104,13 @@ class AnalyticsService:
         if not all_raw_data:
             return {}
         
-        currency = 'INR'
-        if all_raw_data[0]["currency"]:
-            currency = all_raw_data[0]["currency"]
+        currency = (
+            all_raw_data[0].get("currency")
+            if all_raw_data
+            and isinstance(all_raw_data[0], dict)
+            and all_raw_data[0].get("currency")
+            else "INR"
+        )
 
         df = pd.DataFrame(all_raw_data)
 
@@ -1122,6 +1129,7 @@ class AnalyticsService:
         return {
             "client_id": client_id,
             "campaign_id": campaign_id,
+            "profile_id": campaigns[0].profile_id,
             "currency": currency,
             "campaign_name": campaigns[0].campaign_name,
             "source_type": campaigns[0].source_type,
@@ -1158,7 +1166,10 @@ class AnalyticsService:
             if not analytics_request:
                 fallback_stmt = (
                     select(AnalyticsRequest)
-                    .where(AnalyticsRequest.account_id == client_id)
+                    .where(
+                        AnalyticsRequest.account_id == client_id,
+                        AnalyticsRequest.source_type == source_type
+                        )
                     .order_by(AnalyticsRequest.created_at.desc())
                 )
 
@@ -1352,4 +1363,48 @@ class AnalyticsService:
             return data.item()
         else:
             return data
+
+    async def store_ai_reports(
+        self,
+        campaign_id: str,
+        client_id: str,
+        profile_id: str,
+        data: Any,
+        content: str,
+        alerts: List,
+    ) -> None:
+        """
+        Store AI generated alerts into database.
+
+        Args:
+            campaign_id: Campaign ID
+            client_id: Client ID
+            alerts: List of AlertItem (Pydantic objects)
+        """
+
+        if not alerts and data and content:
+            return
+
+        try:
+            ai_reports = [
+                AIReport(
+                    campaign_id=campaign_id,
+                    client_id=client_id,
+                    profile_id=profile_id,
+                    date=datetime.utcnow(),
+                    alert=alert_item.model_dump(mode="json"),
+                    report={
+                        "data": json_safe(data),
+                        "content": content
+                    },
+                )
+                for alert_item in alerts
+            ]
+
+            self.session.add_all(ai_reports)
+            await self.session.commit()
+
+        except Exception as e:
+            await self.session.rollback()
+            raise e
 
