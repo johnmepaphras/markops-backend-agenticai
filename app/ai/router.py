@@ -272,3 +272,56 @@ async def ask_agent(
         }
     except Exception as e:
         raise HTTPException(status_code=500, detail=str(e))
+    
+@router.get("/reports", response_model=None)
+async def list_reports(
+    client_id: CurrentClientId,
+    analytics_service: AIService = Depends(get_analytics_service),
+    _: dict = Depends(require_role("analyst", "clientadmin", "admin", "user", "viewer", "superadmin")),
+):
+    return await analytics_service.get_ai_report_list(str(client_id))
+    
+@router.get("/reports/{report_id}", response_model=None)
+async def list_reports(
+    report_id: str,
+    client_id: CurrentClientId,
+    analytics_service: AIService = Depends(get_analytics_service),
+    _: dict = Depends(require_role("analyst", "clientadmin", "admin", "user", "viewer", "superadmin")),
+):
+    return await analytics_service.get_ai_report(str(client_id), report_id)
+
+@router.put("/alerts/{alert_id}", response_model=None)
+async def update_alert_status(
+    alert_id: str,
+    action: str,
+    client_id: CurrentClientId,
+    analytics_service: AIService = Depends(get_analytics_service),
+    _: dict = Depends(require_role("superadmin", "clientadmin", "admin")),
+):
+    return await analytics_service.update_alert_action(str(client_id), alert_id, action)
+
+@router.delete("/reports/{report_id}")
+async def delete_report(
+    report_id: str,
+    client_id: CurrentClientId,
+    analytics_service: AIService = Depends(get_analytics_service),
+    _: dict = Depends(require_role("analyst", "clientadmin", "admin", "superadmin")),
+):
+    return await analytics_service.delete_ai_report(report_id)
+
+@router.get("/alerts", response_model=None)
+async def list_reports(
+    client_id: CurrentClientId,
+    analytics_service: AIService = Depends(get_analytics_service),
+    _: dict = Depends(require_role("analyst", "clientadmin", "admin", "user", "viewer", "superadmin")),
+):
+    return await analytics_service.get_alert_list(str(client_id))
+    
+@router.get("/alerts/{alert_id}", response_model=None)
+async def list_reports(
+    alert_id: str,
+    client_id: CurrentClientId,
+    analytics_service: AIService = Depends(get_analytics_service),
+    _: dict = Depends(require_role("analyst", "clientadmin", "admin", "user", "viewer", "superadmin")),
+):
+    return await analytics_service.get_alert(str(client_id), alert_id)
