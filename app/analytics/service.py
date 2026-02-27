@@ -12,7 +12,7 @@ from fastapi import HTTPException, UploadFile
 import numpy as np
 import pandas as pd
 import polars as pl
-from sqlalchemy import Date, cast, delete, insert, select
+from sqlalchemy import Date, cast, delete, insert, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.exc import SQLAlchemyError
 from uuid import UUID
@@ -1408,3 +1408,116 @@ class AnalyticsService:
             await self.session.rollback()
             raise e
 
+    async def get_alert_list(self, client_id: str):
+
+        stmt = select(
+            AIReport.id,
+            AIReport.client_id,
+            AIReport.alert,
+            AIReport.alert_action,
+            AIReport.campaign_id,
+            AIReport.profile_id
+        ).where(AIReport.client_id == client_id)
+
+        result = await self.session.execute(stmt)
+        alerts = result.mappings().all()
+
+        return alerts
+    
+    async def get_alert(self, client_id: str, alert_id: str):
+        stmt = (
+            select(
+                AIReport.id,
+                AIReport.client_id,
+                AIReport.alert,
+                AIReport.alert_action,
+                AIReport.campaign_id,
+                AIReport.profile_id
+            )
+            .where(AIReport.id == alert_id,
+                AIReport.client_id == client_id,
+            )
+        )
+
+        data = await self.session.execute(stmt)
+        alert = data.mappings().one_or_none()
+
+        if not alert:
+            raise HTTPException(status_code=404, detail="No Data Found")
+
+        return alert
+    
+    async def delete_ai_report(self, report_id: str):
+        stmt = select(AIReport).where(AIReport.id == report_id)
+        result = await self.session.execute(stmt)
+        report = result.scalar_one_or_none()
+
+        if not report:
+            raise HTTPException(status_code=404, detail="Report not found")
+
+        await self.session.execute(
+            delete(AIReport).where(AIReport.id == report_id)
+        )
+        await self.session.commit()
+
+        return {
+            "id": report_id,
+            "message": "Report deleted successfully"
+        }
+
+    async def get_ai_report_list(self, client_id: str):
+
+        stmt = select(
+            AIReport
+        ).where(AIReport.client_id == client_id)
+
+        result = await self.session.execute(stmt)
+        reports = result.scalars().all()
+
+        return reports
+    
+    async def get_ai_report(self, client_id: str, report_id: str):
+        stmt = (
+            select(
+                AIReport
+            )
+            .where(AIReport.id == report_id,
+                AIReport.client_id == client_id,
+            )
+        )
+
+        data = await self.session.execute(stmt)
+        report = data.scalar_one_or_none()
+
+        if not report:
+            raise HTTPException(status_code=404, detail="No Data Found")
+
+        return report
+
+    async def update_alert_action(
+        self,
+        client_id: str,
+        report_id: str,
+        action: str
+    ):
+        allowed_actions = {"open", "acknowledged", "dismissed"}
+
+        if action not in allowed_actions:
+            raise HTTPException(status_code=400, detail="Invalid alert action")
+
+        result = await self.session.execute(
+            update(AIReport)
+            .where(AIReport.id == report_id)
+            .values(alert_action=action)
+            .execution_options(synchronize_session="fetch")
+        )
+
+        if result.rowcount == 0:
+            raise HTTPException(status_code=404, detail="AI Report not found")
+
+        await self.session.commit()
+
+        return {
+            "id": report_id,
+            "message": "Alert action updated successfully"
+        }
