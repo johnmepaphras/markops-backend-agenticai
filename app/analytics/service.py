@@ -1162,63 +1162,59 @@ class AnalyticsService:
 
             result = await self.session.execute(stmt)
             analytics_request = result.scalars().first()
-
-            if not analytics_request:
-                fallback_stmt = (
-                    select(AnalyticsRequest)
-                    .where(
-                        AnalyticsRequest.account_id == client_id,
-                        AnalyticsRequest.source_type == source_type
-                        )
-                    .order_by(AnalyticsRequest.created_at.desc())
+            if analytics_request:
+                metrics_stmt = select(AnalyticsResult).where(
+                    AnalyticsResult.analytics_request_id == analytics_request.id
                 )
 
-                fallback_result = await self.session.execute(fallback_stmt)
-                analytics_request = fallback_result.scalars().first()
+                metrics_result = await self.session.execute(metrics_stmt)
+                metrics = metrics_result.scalars().all()
+
+                graphs_stmt = select(AnalyticsGraph).where(
+                    AnalyticsGraph.analytics_request_id == analytics_request.id
+                )
+
+                graphs_result = await self.session.execute(graphs_stmt)
+                graphs = graphs_result.scalars().all()
+
+                return {
+                    "id": analytics_request.id,
+                    "client_id": analytics_request.account_id,
+                    "source_type": analytics_request.source_type,
+                    "filters": analytics_request.filters,
+                    "metrics": [
+                        {
+                            "metric_name": m.metric_name,
+                            "metric_value": m.metric_value,
+                            "computed_at": m.computed_at,
+                        }
+                        for m in metrics
+                    ],
+                    "graphs": [
+                        {
+                            "graph_type": g.graph_type,
+                            "metric_name": g.metric_name,
+                            "graph_data": g.graph_data,
+                            "created_at": g.created_at,
+                        }
+                        for g in graphs
+                    ],
+                }
 
             if not analytics_request:
+                print('here in fallback')
+                if not source_type:
+                    source_type = 'google_analytics'
+                campaigns = await AnalyticsService.calculate_all_campaigns_data(self, client_id, source_type)
+                return campaigns
+
+            if not analytics_request and not campaigns:
                 raise HTTPException(
                     status_code=404,
                     detail="No dashboard data found for this client",
                 )
 
-            metrics_stmt = select(AnalyticsResult).where(
-                AnalyticsResult.analytics_request_id == analytics_request.id
-            )
-
-            metrics_result = await self.session.execute(metrics_stmt)
-            metrics = metrics_result.scalars().all()
-
-            graphs_stmt = select(AnalyticsGraph).where(
-                AnalyticsGraph.analytics_request_id == analytics_request.id
-            )
-
-            graphs_result = await self.session.execute(graphs_stmt)
-            graphs = graphs_result.scalars().all()
-
-            return {
-                "id": analytics_request.id,
-                "client_id": analytics_request.account_id,
-                "source_type": analytics_request.source_type,
-                "filters": analytics_request.filters,
-                "metrics": [
-                    {
-                        "metric_name": m.metric_name,
-                        "metric_value": m.metric_value,
-                        "computed_at": m.computed_at,
-                    }
-                    for m in metrics
-                ],
-                "graphs": [
-                    {
-                        "graph_type": g.graph_type,
-                        "metric_name": g.metric_name,
-                        "graph_data": g.graph_data,
-                        "created_at": g.created_at,
-                    }
-                    for g in graphs
-                ],
-            }
+            
 
         except SQLAlchemyError as e:
             raise HTTPException(
@@ -1520,4 +1516,62 @@ class AnalyticsService:
         return {
             "id": report_id,
             "message": "Alert action updated successfully"
+        }
+    
+    async def calculate_all_campaigns_data(self, client_id: str, source_type: str):
+        stmt = (
+        select(CampaignAnalytics)
+            .where(
+                CampaignAnalytics.client_id == client_id,
+                CampaignAnalytics.source_type == source_type
+            )
+        )
+
+        result = await self.session.execute(stmt)
+        campaigns = result.scalars().all()
+
+        if not campaigns:
+            return {}
+        
+        all_raw_data = []
+
+        for row in campaigns:
+            if row.raw_data:
+                if isinstance(row.raw_data, list):
+                    all_raw_data.extend(row.raw_data)
+                else:
+                    all_raw_data.append(row.raw_data)
+
+        if not all_raw_data:
+            return {}
+        
+        currency = (
+            all_raw_data[0].get("currency")
+            if all_raw_data
+            and isinstance(all_raw_data[0], dict)
+            and all_raw_data[0].get("currency")
+            else "INR"
+        )
+
+        df = pd.DataFrame(all_raw_data)
+
+        metrics = ['ctr', 'cpc', 'roas', 'conversion_rate', 'cac', 'cpm', 'aov']
+        valid_metrics = AnalyticsService.filter_valid_metrics(df, metrics)
+        results = {}
+        if valid_metrics:
+            results = AnalyticsService.compute_metrics(self, df, valid_metrics)
+
+        graphs = AnalyticsService.generate_graphs(self, df, valid_metrics)
+        summary_metrics = MetricsCalculator.calculate_summary_metrics(df)
+        combined_metrics = {
+            **summary_metrics,
+            **results
+        }
+        return {
+            "client_id": client_id,
+            # "profile_id": campaigns[0].profile_id,
+            "currency": currency,
+            "source_type": source_type,
+            "metrics": combined_metrics,
+            "graphs": graphs,
         }

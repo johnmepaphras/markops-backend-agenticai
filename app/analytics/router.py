@@ -36,7 +36,9 @@ async def get_analytics_service(
 
 
 @router.get("/dashboard", response_model=None)
+@limiter.limit("60/minute")
 async def get_dashboard_metrics(
+    request: Request,
     client_id: CurrentClientId,
     source_type: Optional[str] = Query(None),
     start_date: Optional[str] = Query(None),
@@ -49,12 +51,20 @@ async def get_dashboard_metrics(
     
     If dates are not provided, defaults to last 30 days.
     """
-    return await service.get_dashboard(
+    cache_key = f"{client_id}:{source_type}"
+
+    # Check cache
+    if cache_key in analytics_cache:
+        print('cached data')
+        return analytics_cache[cache_key]
+    response = await service.get_dashboard(
         client_id=str(client_id),
         source_type=source_type,
         start_date=start_date,
         end_date=end_date,
     )
+    analytics_cache[cache_key] = response
+    return response
 
 
 @router.get("/trend", response_model=TrendData)
