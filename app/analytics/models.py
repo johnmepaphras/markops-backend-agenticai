@@ -185,3 +185,16 @@ class AnalyticsRetryLog(Base):
     attempt_number = Column(Integer)
     error_message = Column(Text)
     created_at = Column(DateTime, default=datetime.utcnow)
+
+class AIReport(Base):
+    __tablename__ = "ai_reports"
+
+    id = Column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    campaign_id = Column(String, nullable=True)
+    client_id = Column(String, nullable=True)
+    profile_id = Column(String, nullable=True)
+    date = Column(DateTime, default=datetime.utcnow)
+    alert = Column(JSON, nullable=True)
+    alert_action = Column(String, default="open")
+    report = Column(JSON, nullable=True)
+    created_at = Column(DateTime, default=datetime.utcnow)

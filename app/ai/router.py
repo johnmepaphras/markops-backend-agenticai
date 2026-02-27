@@ -10,7 +10,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.ai.graph.workflows import process_query
 from app.ai.models import Conversation, Message
-from app.ai.schemas import ReportRequest
+from app.ai.schemas import CampaignSummaryResponse, ReportRequest
 from app.ai.service import AIService
 from app.analytics.service import AnalyticsService
 from app.auth.permissions import CurrentUser, require_role, CurrentClientId
@@ -256,9 +256,19 @@ async def ask_agent(
         {markdown_data}
         """
         response = await service.handle_query(prompt)
+        ai_result: CampaignSummaryResponse = response.content
+        await analytics_service.store_ai_reports(
+            campaign_id=request.campaign_id,
+            client_id=str(client_id),
+            profile_id=result["data"]["profile_id"],
+            data=result["data"],
+            content=ai_result.summary,
+            alerts=ai_result.alerts
+        )
         return {
-            "response": response.content,
-            "data": result["data"]
+            "response": ai_result.summary,
+            "data": result["data"],
+            "alerts":ai_result.alerts
         }
     except Exception as e:
         raise HTTPException(status_code=500, detail=str(e))
