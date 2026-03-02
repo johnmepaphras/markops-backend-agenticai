@@ -10,7 +10,7 @@ from prometheus_client import make_asgi_app
 from slowapi.errors import RateLimitExceeded
 
 from app.limiter import limiter
-from app.analytics.cron_service import fetch_facebook_analytics_data, fetch_google_analytics_data
+from app.analytics.cron_service import fetch_facebook_analytics_data, fetch_google_analytics_data, fetch_google_analytics_data_history
 from app.config import get_settings
 from app.logging_config import configure_logging, get_logger
 from app.middleware.rate_limit import RateLimitMiddleware
@@ -58,6 +58,13 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
         #IntervalTrigger(seconds=60),
         CronTrigger(hour=2, minute=0, timezone="Asia/Kolkata"),  # 2AM
         id="fa_midnight_job",
+        replace_existing=True,
+    )
+    scheduler.add_job(
+        fetch_google_analytics_data_history,
+        #IntervalTrigger(seconds=60),
+        CronTrigger(day_of_week="sun", hour=0, minute=0, timezone="Asia/Kolkata"),  # Sunday
+        id="ga_history_job",
         replace_existing=True,
     )
     scheduler.start()

@@ -1,7 +1,7 @@
 import asyncio
 import os
 import logging
-from datetime import datetime, timedelta
+from datetime import date, datetime, timedelta
 import uuid
 import pandas as pd
 import pytz
@@ -21,6 +21,7 @@ from app.integrations.google_ads.client import GoogleAdsClient
 from app.tasks.analytics_source import FileAnalyticsSource
 from app.analytics.excel_utils import normalize_columns
 from app.utils.blob_storage import upload_file_to_blob
+from dateutil.relativedelta import relativedelta
 
 logger = logging.getLogger(__name__)
 settings = get_settings()
@@ -35,6 +36,40 @@ def get_yesterday_dates():
     yesterday = now.date() - timedelta(days=1)
 
     return yesterday.isoformat(), yesterday.isoformat()
+
+def generate_calendar_month_ranges(start_date, end_date):
+    ranges = []
+    current = start_date.replace(day=1)
+
+    while current <= end_date:
+        month_start = current
+        month_end = (current + relativedelta(months=1)) - relativedelta(days=1)
+
+        if month_end > end_date:
+            month_end = end_date
+
+        ranges.append((month_start, month_end))
+        current = current + relativedelta(months=1)
+
+    return ranges
+
+def generate_calendar_year_ranges(start_date: date, end_date: date):
+    ranges = []
+
+    current = start_date.replace(month=1, day=1)
+
+    while current <= end_date:
+        year_start = current
+        year_end = current.replace(month=12, day=31)
+
+        if year_end > end_date:
+            year_end = end_date
+
+        ranges.append((year_start, year_end))
+
+        current = current.replace(year=current.year + 1)
+
+    return ranges
 
 async def fetch_google_analytics_data():
     try:
@@ -84,6 +119,130 @@ async def fetch_google_analytics_data():
                         f"GA fetched for client={client.name}, profile={profile.name}"
                     )
         logger.info("Google Analytics data fetched successfully")
+
+    except Exception as e:
+        logger.error(f"Error in GA cron job: {str(e)}")
+
+async def fetch_google_analytics_data_history():
+
+    try:
+        logger.info(f"Running GA fetch at: {datetime.utcnow()}")
+
+        async with AsyncSessionLocal() as session:
+
+            result = await session.execute(
+                select(Client)
+                .where(Client.is_active == True)
+                .options(selectinload(Client.profiles))
+            )
+
+            clients = result.scalars().unique().all()
+
+            for client in clients:
+                for profile in client.profiles:
+
+                    if not profile.is_active:
+                        continue
+
+                    if not profile.credentials:
+                        continue
+
+                    if not profile.credentials.get("is_google_verified"):
+                        continue
+
+                    account_id = client.id
+                    if not account_id:
+                        continue
+
+                    today = datetime.utcnow().date()
+
+                    if not profile.initial_backfill_completed:
+                        start_date = today
+                        if profile.last_synced_at:
+                            start_date = profile.last_synced_at + timedelta(days=1)
+
+                        else:
+                            two_years_ago = today - relativedelta(years=2)
+
+                            if profile.campaign_start_date:
+                                start_date = max(profile.campaign_start_date, two_years_ago)
+                            else:
+                                start_date = two_years_ago
+
+                        monthly_ranges = generate_calendar_month_ranges(
+                            start_date,
+                            today
+                        )
+
+                        for month_start, month_end in monthly_ranges:
+
+                            payload = AnalyticsComputeRequest(
+                                source_type="google_analytics",
+                                metrics=[
+                                    'ctr', 'cpc', 'roas',
+                                    'conversion_rate', 'cac',
+                                    'cpm', 'aov'
+                                ],
+                                account_id=str(account_id),
+                                credentials=profile.credentials,
+                                profile_id=str(profile.id),
+                                filters={
+                                    "start_date": month_start.isoformat(),
+                                    "end_date": month_end.isoformat(),
+                                }
+                            )
+
+                            await run_analytics(payload)
+
+                            profile.last_synced_at = month_end
+                            await session.commit()
+
+                            logger.info(
+                                f"Backfilled {month_start} → {month_end} "
+                                f"for {client.name}"
+                            )
+
+                        profile.initial_backfill_completed = True
+                        await session.commit()
+
+                        continue
+
+                    start_date = (
+                        profile.last_synced_at + timedelta(days=1)
+                        if profile.last_synced_at
+                        else today
+                    )
+
+                    if start_date > today:
+                        continue
+
+                    payload = AnalyticsComputeRequest(
+                        source_type="google_analytics",
+                        metrics=[
+                            'ctr', 'cpc', 'roas',
+                            'conversion_rate', 'cac',
+                            'cpm', 'aov'
+                        ],
+                        account_id=str(account_id),
+                        credentials=profile.credentials,
+                        profile_id=str(profile.id),
+                        filters={
+                            "start_date": start_date.isoformat(),
+                            "end_date": today.isoformat(),
+                        }
+                    )
+
+                    await run_analytics(payload)
+
+                    profile.last_synced_at = today
+                    await session.commit()
+
+                    logger.info(
+                        f"Incremental sync {start_date} → {today} "
+                        f"for {client.name}"
+                    )
+
+        logger.info("Google Analytics data sync completed")
 
     except Exception as e:
         logger.error(f"Error in GA cron job: {str(e)}")
