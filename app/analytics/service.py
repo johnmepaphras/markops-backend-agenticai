@@ -1114,7 +1114,13 @@ class AnalyticsService:
 
         df = pd.DataFrame(all_raw_data)
 
-        metrics = ['ctr', 'cpc', 'roas', 'conversion_rate', 'cac', 'cpm', 'aov']
+        metrics = []
+        if campaigns[0].source_type == 'google_analytics':
+            metrics = ['ctr', 'conversion_rate', 'cpc', 'cpm']
+
+        if campaigns[0].source_type == 'facebook_ads':
+            metrics = ['ctr', 'conversion_rate', 'cpc', 'cpm']
+        
         valid_metrics = AnalyticsService.filter_valid_metrics(df, metrics)
         results = {}
         if valid_metrics:
@@ -1205,7 +1211,7 @@ class AnalyticsService:
                 print('here in fallback')
                 if not source_type:
                     source_type = 'google_analytics'
-                campaigns = await AnalyticsService.calculate_all_campaigns_data(self, client_id, source_type)
+                campaigns = await AnalyticsService.calculate_all_campaigns_data(self, client_id, source_type, start_date, end_date)
                 return campaigns
 
             if not analytics_request and not campaigns:
@@ -1518,7 +1524,7 @@ class AnalyticsService:
             "message": "Alert action updated successfully"
         }
     
-    async def calculate_all_campaigns_data(self, client_id: str, source_type: str):
+    async def calculate_all_campaigns_data(self, client_id: str, source_type: str, start_date: Optional[str] = None, end_date: Optional[str] = None):
         stmt = (
         select(CampaignAnalytics)
             .where(
@@ -1538,9 +1544,14 @@ class AnalyticsService:
         for row in campaigns:
             if row.raw_data:
                 if isinstance(row.raw_data, list):
-                    all_raw_data.extend(row.raw_data)
+                    for record in row.raw_data:
+                        if isinstance(record, dict):
+                            record_copy = {**record, "campaign_id": row.campaign_id}
+                            all_raw_data.append(record_copy)
                 else:
-                    all_raw_data.append(row.raw_data)
+                    if isinstance(row.raw_data, dict):
+                        record_copy = {**row.raw_data, "campaign_id": row.campaign_id}
+                        all_raw_data.append(record_copy)
 
         if not all_raw_data:
             return {}
@@ -1555,7 +1566,29 @@ class AnalyticsService:
 
         df = pd.DataFrame(all_raw_data)
 
-        metrics = ['ctr', 'cpc', 'roas', 'conversion_rate', 'cac', 'cpm', 'aov']
+        if "date" in df.columns:
+            df["date"] = pd.to_datetime(df["date"], errors="coerce")
+
+            if start_date:
+                df = df[df["date"] >= pd.to_datetime(start_date)]
+
+            if end_date:
+                df = df[df["date"] <= pd.to_datetime(end_date)]
+
+        if df.empty:
+            return {
+                "client_id": client_id,
+                "source_type": source_type,
+                "message": "No data found for the selected date range",
+                "filters": {
+                    "start_date": start_date,
+                    "end_date": end_date
+                },
+                "metrics": {},
+                "graphs": []
+            }
+
+        metrics = ['ctr', 'conversion_rate', 'cpc', 'cpm']
         valid_metrics = AnalyticsService.filter_valid_metrics(df, metrics)
         results = {}
         if valid_metrics:
@@ -1574,4 +1607,8 @@ class AnalyticsService:
             "source_type": source_type,
             "metrics": combined_metrics,
             "graphs": graphs,
+            "filters": {
+                "start_date": start_date,
+                "end_date": end_date
+            },
         }
