@@ -1,10 +1,10 @@
 """Database models for authentication and authorization."""
 
 import uuid
-from datetime import datetime
+from datetime import date, datetime
 from typing import TYPE_CHECKING, Any, Dict, Optional
 
-from sqlalchemy import JSON, Boolean, Column, DateTime, ForeignKey, String, Table, Text
+from sqlalchemy import JSON, Boolean, Column, Date, DateTime, ForeignKey, String, Table, Text
 from sqlalchemy.dialects.postgresql import UUID
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
@@ -188,6 +188,18 @@ class Profile(Base):
     credentials: Mapped[Optional[Dict[str, Any]]] = mapped_column(JSON, nullable=True)
 
     is_active: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
+
+    campaign_start_date: Mapped[Optional[date]] = mapped_column(
+        Date, nullable=True
+    )
+
+    last_synced_at: Mapped[Optional[date]] = mapped_column(
+        Date, nullable=True
+    )
+
+    initial_backfill_completed: Mapped[bool] = mapped_column(
+        Boolean, default=False
+    )
 
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), default=datetime.utcnow, nullable=False
