@@ -103,7 +103,8 @@ async def fetch_google_analytics_data():
 
                     payload = AnalyticsComputeRequest(
                         source_type="google_analytics",
-                        metrics=['ctr', 'cpc', 'roas', 'conversion_rate', 'cac', 'cpm', 'aov'],
+                        # metrics=['ctr', 'cpc', 'roas', 'conversion_rate', 'cac', 'cpm', 'aov'],
+                        metrics=['ctr', 'conversion_rate', 'cpc', 'cpm'],
                         account_id=str(account_id),
                         credentials=profile.credentials,
                         profile_id=str(profile.id),
@@ -178,11 +179,12 @@ async def fetch_google_analytics_data_history():
 
                             payload = AnalyticsComputeRequest(
                                 source_type="google_analytics",
-                                metrics=[
-                                    'ctr', 'cpc', 'roas',
-                                    'conversion_rate', 'cac',
-                                    'cpm', 'aov'
-                                ],
+                                # metrics=[
+                                #     'ctr', 'cpc', 'roas',
+                                #     'conversion_rate', 'cac',
+                                #     'cpm', 'aov'
+                                # ],
+                                metrics=['ctr', 'conversion_rate', 'cpc', 'cpm'],
                                 account_id=str(account_id),
                                 credentials=profile.credentials,
                                 profile_id=str(profile.id),
@@ -218,11 +220,12 @@ async def fetch_google_analytics_data_history():
 
                     payload = AnalyticsComputeRequest(
                         source_type="google_analytics",
-                        metrics=[
-                            'ctr', 'cpc', 'roas',
-                            'conversion_rate', 'cac',
-                            'cpm', 'aov'
-                        ],
+                        # metrics=[
+                        #     'ctr', 'cpc', 'roas',
+                        #     'conversion_rate', 'cac',
+                        #     'cpm', 'aov'
+                        # ],
+                        metrics=['ctr', 'conversion_rate', 'cpc', 'cpm'],
                         account_id=str(account_id),
                         credentials=profile.credentials,
                         profile_id=str(profile.id),
@@ -242,6 +245,7 @@ async def fetch_google_analytics_data_history():
                         f"for {client.name}"
                     )
 
+        logger.info("-----------------------------------FINISHED-------------------------------------------")
         logger.info("Google Analytics data sync completed")
 
     except Exception as e:
@@ -279,7 +283,8 @@ async def fetch_facebook_analytics_data():
 
                     payload = AnalyticsComputeRequest(
                         source_type ="facebook_ads",
-                        metrics=['ctr', 'cpc', 'roas', 'conversion_rate', 'cac', 'cpm', 'aov'],
+                        # metrics=['ctr', 'cpc', 'roas', 'conversion_rate', 'cac', 'cpm', 'aov'],
+                        metrics=['ctr', 'conversion_rate', 'cpc', 'cpm'],
                         account_id=str(account_id),
                         credentials=profile.credentials,
                         profile_id=str(profile.id),

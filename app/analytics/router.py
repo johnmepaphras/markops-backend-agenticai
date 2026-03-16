@@ -51,7 +51,7 @@ async def get_dashboard_metrics(
     
     If dates are not provided, defaults to last 30 days.
     """
-    cache_key = f"{client_id}:{source_type}"
+    cache_key = f"{client_id}:{source_type}:{start_date}:{end_date}"
 
     # Check cache
     if cache_key in analytics_cache:

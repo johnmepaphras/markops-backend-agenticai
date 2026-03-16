@@ -320,8 +320,12 @@ class MetricsCalculator:
         if df is None or len(df) == 0:
             return {
                 "total_spend": 0.0,
+                "total_conversions": 0.0,
                 "total_leads": 0,
+                "total_clicks": 0,
+                "total_reach": 0,
                 "cost_per_click": 0.0,
+                "cpl": 0.0,
                 "active_campaigns": 0,
             }
 
@@ -337,20 +341,27 @@ class MetricsCalculator:
         if not isinstance(df, pl.DataFrame):
             df = pl.from_pandas(df)
 
+        def safe_sum(col):
+            return df.select(pl.col(col).sum()).item() if col in df.columns else 0
+
         # -------------------------
         # Total Spend
         # -------------------------
-        total_spend = df.select(pl.col("cost").sum()).item()
+        total_spend = safe_sum("cost")
 
         # -------------------------
         # Total Leads (Assuming conversions = leads)
         # -------------------------
-        total_leads = df.select(pl.col("conversions").sum()).item()
+        total_leads = safe_sum("conversions")
+
+        total_impressions = safe_sum("impressions")
+
+        total_reach = safe_sum("reach")
 
         # -------------------------
         # Total Clicks (for CPC)
         # -------------------------
-        total_clicks = df.select(pl.col("clicks").sum()).item()
+        total_clicks = safe_sum("clicks")
 
         # -------------------------
         # Cost Per Click (Aggregated)
@@ -359,11 +370,15 @@ class MetricsCalculator:
             total_spend / total_clicks if total_clicks > 0 else 0.0
         )
 
+        cpl = (
+            total_spend / total_leads if total_leads > 0 else 0.0
+        )
+
         # -------------------------
         # Active Campaigns
         # Assumes column "status" == "ACTIVE"
         # -------------------------
-        if "status" in df.columns:
+        if "campaign_status" in df.columns:
             active_campaigns = (
                 df.filter(pl.col("campaign_status") == "ENABLED")
                 .select(pl.col("campaign_id").n_unique())
@@ -375,7 +390,11 @@ class MetricsCalculator:
         return {
             "total_spend": float(total_spend),
             "total_leads": int(total_leads),
+            "total_impressions": int(total_impressions),
+            "total_clicks": int(total_clicks),
+            "total_reach": int(total_reach),
             "cost_per_click": float(cost_per_click),
+            "cpl": float(cpl),
             "active_campaigns": int(active_campaigns),
         }
 
