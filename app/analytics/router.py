@@ -40,6 +40,7 @@ async def get_analytics_service(
 async def get_dashboard_metrics(
     request: Request,
     client_id: CurrentClientId,
+    profile_id: str = Query(None),
     source_type: Optional[str] = Query(None),
     start_date: Optional[str] = Query(None),
     end_date: Optional[str] = Query(None),
@@ -59,6 +60,7 @@ async def get_dashboard_metrics(
         return analytics_cache[cache_key]
     response = await service.get_dashboard(
         client_id=str(client_id),
+        profile_id=str(profile_id),
         source_type=source_type,
         start_date=start_date,
         end_date=end_date,
