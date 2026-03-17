@@ -67,6 +67,40 @@ async def get_dashboard_metrics(
     return response
 
 
+@router.get("/dashboard-profile", response_model=None)
+@limiter.limit("60/minute")
+async def get_dashboard_metrics_by_profile(
+    request: Request,
+    client_id: CurrentClientId,
+    profile_id: str = Query(None),
+    source_type: Optional[str] = Query(None),
+    start_date: Optional[str] = Query(None),
+    end_date: Optional[str] = Query(None),
+    service: AnalyticsService = Depends(get_analytics_service),
+    _: dict = Depends(require_role("analyst", "clientadmin", "admin", "user", "viewer", "superadmin")),
+):
+    """
+    Get aggregated dashboard metrics for profile level.
+    
+    If dates are not provided, defaults to last 30 days.
+    """
+    cache_key = f"{client_id}:{profile_id}:{source_type}:{start_date}:{end_date}"
+
+    # Check cache
+    if cache_key in analytics_cache:
+        print('cached data')
+        return analytics_cache[cache_key]
+    response = await service.get_dashboard_by_profile(
+        client_id=str(client_id),
+        profile_id=str(profile_id),
+        source_type=source_type,
+        start_date=start_date,
+        end_date=end_date,
+    )
+    analytics_cache[cache_key] = response
+    return response
+
+
 @router.get("/trend", response_model=TrendData)
 async def get_trend_data(
     start_date: date | None = None,

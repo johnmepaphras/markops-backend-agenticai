@@ -1228,6 +1228,89 @@ class AnalyticsService:
                 detail=f"Database error: {str(e)}",
             )
 
+
+    async def get_dashboard_by_profile(self, client_id: str, profile_id: str, source_type: Optional[str] = None, start_date: Optional[str] = None, end_date: Optional[str] = None):
+        try:
+            stmt = select(AnalyticsRequest).where(
+                AnalyticsRequest.account_id == client_id,
+                AnalyticsRequest.profile_id == profile_id
+            )
+
+            if source_type:
+                stmt = stmt.where(
+                    AnalyticsRequest.source_type == source_type
+                )
+
+            if start_date and end_date:
+                stmt = stmt.where(
+                    AnalyticsRequest.filters.op("->>")("start_date") == start_date,
+                    AnalyticsRequest.filters.op("->>")("end_date") == end_date,
+                )
+
+            stmt = stmt.order_by(AnalyticsRequest.created_at.desc())
+
+            result = await self.session.execute(stmt)
+            analytics_request = result.scalars().first()
+            if analytics_request:
+                metrics_stmt = select(AnalyticsResult).where(
+                    AnalyticsResult.analytics_request_id == analytics_request.id
+                )
+
+                metrics_result = await self.session.execute(metrics_stmt)
+                metrics = metrics_result.scalars().all()
+
+                graphs_stmt = select(AnalyticsGraph).where(
+                    AnalyticsGraph.analytics_request_id == analytics_request.id
+                )
+
+                graphs_result = await self.session.execute(graphs_stmt)
+                graphs = graphs_result.scalars().all()
+
+                return {
+                    "id": analytics_request.id,
+                    "client_id": analytics_request.account_id,
+                    "source_type": analytics_request.source_type,
+                    "filters": analytics_request.filters,
+                    "metrics": [
+                        {
+                            "metric_name": m.metric_name,
+                            "metric_value": m.metric_value,
+                            "computed_at": m.computed_at,
+                        }
+                        for m in metrics
+                    ],
+                    "graphs": [
+                        {
+                            "graph_type": g.graph_type,
+                            "metric_name": g.metric_name,
+                            "graph_data": g.graph_data,
+                            "created_at": g.created_at,
+                        }
+                        for g in graphs
+                    ],
+                }
+
+            if not analytics_request:
+                print('here in fallback')
+                if not source_type:
+                    source_type = 'google_analytics'
+                campaigns = await AnalyticsService.calculate_all_campaigns_data(self, client_id, source_type, start_date, end_date)
+                return campaigns
+
+            if not analytics_request and not campaigns:
+                raise HTTPException(
+                    status_code=404,
+                    detail="No dashboard data found for this client",
+                )
+
+            
+
+        except SQLAlchemyError as e:
+            raise HTTPException(
+                status_code=500,
+                detail=f"Database error: {str(e)}",
+            )
+
     @staticmethod
     def save_campaign_df_to_excel(df, source_type: str) -> str:
         temp_dir = f"/tmp/{source_type}"
