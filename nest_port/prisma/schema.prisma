@@ -1,0 +1,196 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+model Client {
+  id         String    @id @default(uuid())
+  name       String
+  slug       String    @unique
+  isActive   Boolean   @default(true)
+  createdAt  DateTime  @default(now())
+  updatedAt  DateTime  @updatedAt
+  users      User[]
+  profiles   Profile[]
+
+  @@map("clients")
+}
+
+model User {
+  id             String         @id @default(uuid())
+  email          String         @unique
+  hashedPassword String
+  fullName       String
+  isActive       Boolean        @default(true)
+  isSuperuser    Boolean        @default(false)
+  profileFile    Json?
+  createdAt      DateTime       @default(now())
+  updatedAt      DateTime       @updatedAt
+  clientId       String?
+  client         Client?        @relation(fields: [clientId], references: [id])
+  roles          UserRole[]
+  profiles       UserProfile[]
+
+  @@map("users")
+}
+
+model Role {
+  id          String           @id @default(uuid())
+  name        String           @unique
+  description String?
+  createdAt   DateTime         @default(now())
+  users       UserRole[]
+  permissions RolePermission[]
+
+  @@map("roles")
+}
+
+model UserRole {
+  userId String
+  roleId String
+  user   User   @relation(fields: [userId], references: [id], onDelete: Cascade)
+  role   Role   @relation(fields: [roleId], references: [id], onDelete: Cascade)
+
+  @@id([userId, roleId])
+  @@map("user_roles")
+}
+
+model Permission {
+  id          String           @id @default(uuid())
+  resource    String
+  action      String
+  description String?
+  createdAt   DateTime         @default(now())
+  roles       RolePermission[]
+
+  @@map("permissions")
+}
+
+model RolePermission {
+  roleId       String
+  permissionId String
+  role         Role       @relation(fields: [roleId], references: [id], onDelete: Cascade)
+  permission   Permission @relation(fields: [permissionId], references: [id], onDelete: Cascade)
+
+  @@id([roleId, permissionId])
+  @@map("role_permissions")
+}
+
+model Profile {
+  id                        String          @id @default(uuid())
+  name                      String
+  accessConfig              Json?
+  credentials               Json?
+  isActive                  Boolean         @default(true)
+  campaignStartDate         DateTime?
+  lastSyncedAt              DateTime?
+  googleLastSyncedAt        DateTime?
+  facebookLastSyncedAt      DateTime?
+  initialBackfillCompleted  Boolean         @default(false)
+  googleBackfillCompleted   Boolean         @default(false)
+  facebookBackfillCompleted Boolean         @default(false)
+  createdAt                 DateTime        @default(now())
+  updatedAt                 DateTime        @updatedAt
+  clientId                  String
+  client                    Client          @relation(fields: [clientId], references: [id], onDelete: Cascade)
+  users                     UserProfile[]
+  campaignAnalytics         CampaignAnalytics[]
+
+  @@map("profiles")
+}
+
+model UserProfile {
+  userId    String
+  profileId String
+  user      User    @relation(fields: [userId], references: [id], onDelete: Cascade)
+  profile   Profile @relation(fields: [profileId], references: [id], onDelete: Cascade)
+
+  @@id([userId, profileId])
+  @@map("user_profiles")
+}
+
+model MarketingMetric {
+  id         String   @id @default(uuid())
+  source     String
+  metricType String
+  value      Float
+  dimensions Json
+  date       DateTime
+  createdAt  DateTime @default(now())
+
+  @@map("marketing_metrics")
+}
+
+model CampaignAnalytics {
+  id                 String   @id @default(uuid())
+  analyticsRequestId String?
+  profileId          String?
+  clientId           String
+  campaignId         String
+  campaignName       String?
+  sourceType         String?
+  metrics            Json?
+  graphs             Json?
+  filters            Json?
+  fileInfo           Json?
+  rawData            Json?
+  createdAt          DateTime @default(now())
+  profile            Profile? @relation(fields: [profileId], references: [id], onDelete: SetNull)
+
+  @@map("campaign_analytics")
+}
+
+model AnalyticsRequest {
+  id           String    @id @default(uuid())
+  sourceType   String
+  sourceId     Int?
+  accountId    String?
+  profileId    String?
+  metrics      String[]
+  filters      Json?
+  status       String    @default("PENDING")
+  errorMessage String?
+  createdAt    DateTime  @default(now())
+  completedAt  DateTime?
+
+  @@map("analytics_requests")
+}
+
+model AnalyticsResult {
+  id                 String   @id @default(uuid())
+  analyticsRequestId String
+  metricName         String
+  metricValue        Float?
+  computedAt         DateTime @default(now())
+
+  @@map("analytics_results")
+}
+
+model AnalyticsGraph {
+  id                 String   @id @default(uuid())
+  analyticsRequestId String
+  graphType          String
+  metricName         String
+  graphData          Json
+  createdAt          DateTime @default(now())
+
+  @@map("analytics_graphs")
+}
+
+model AIReport {
+  id          String   @id @default(uuid())
+  campaignId  String?
+  clientId    String?
+  profileId   String?
+  date        DateTime @default(now())
+  alert       Json?
+  alertAction String   @default("open")
+  report      Json?
+  createdAt   DateTime @default(now())
+
+  @@map("ai_reports")
+}
