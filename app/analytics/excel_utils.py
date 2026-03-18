@@ -1,4 +1,5 @@
 import polars as pl
+import pandas as pd
 import re
 
 EXCEL_COLUMN_MAP = {
@@ -25,7 +26,10 @@ def _clean(col: str) -> str:
         .strip()
     )
 
-def normalize_columns(df: pl.DataFrame) -> pl.DataFrame:
+def normalize_columns(df: pl.DataFrame | pd.DataFrame) -> pl.DataFrame:
+    if isinstance(df, pd.DataFrame):
+        df = pl.from_pandas(df)
+
     rename_map = {}
 
     for col in df.columns:

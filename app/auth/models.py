@@ -237,9 +237,6 @@ class Profile(Base):
     )
 
     client: Mapped["Client"] = relationship("Client", back_populates="profiles")
-
-    # Relationships
-    client: Mapped["Client"] = relationship("Client")
     users: Mapped[list["User"]] = relationship(
         "User",
         secondary=user_profiles,

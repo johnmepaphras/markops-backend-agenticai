@@ -37,6 +37,33 @@ class AuthenticationError(IntegrationError):
     pass
 
 
+class MarketingIntegrationStrategy(ABC):
+    """
+    Abstract Base Class for Marketing Integration Strategies.
+    Enforces a common interface for all marketing data platforms.
+    """
+
+    @abstractmethod
+    def validate_credentials(self) -> tuple[bool, str]:
+        """Validate that all required credentials are present."""
+        pass
+
+    @abstractmethod
+    async def authenticate(self) -> bool:
+        """Authenticate with the third-party API."""
+        pass
+
+    @abstractmethod
+    async def fetch_historical_data(self, start_date: str, end_date: str) -> Any:
+        """Fetch historical performance data in a standardized format."""
+        pass
+
+    @abstractmethod
+    def get_platform_name(self) -> str:
+        """Return the unique name of the platform."""
+        pass
+
+
 class BaseIntegration(ABC):
     """
     Base class for all third-party integrations.

@@ -800,18 +800,25 @@ class AnalyticsService:
 
         return request
     
-    def apply_filters(self, df: pd.DataFrame, filters: dict | None) -> pd.DataFrame:
+    def apply_filters(self, df: pd.DataFrame | pl.DataFrame, filters: dict | None) -> pd.DataFrame:
+        if isinstance(df, pl.DataFrame):
+            df = df.to_pandas()
+
         if not filters:
             return df
 
-        if filters.get("start_date") and "Date" in df.columns:
-            df = df[df["Date"] >= filters["start_date"]]
+        # Ensure canonical column names (lowercase) are checked
+        date_col = next((col for col in df.columns if col.lower() == "date"), None)
+        campaign_type_col = next((col for col in df.columns if col.lower() == "campaign type"), None)
 
-        if filters.get("end_date") and "Date" in df.columns:
-            df = df[df["Date"] <= filters["end_date"]]
+        if filters.get("start_date") and date_col:
+            df = df[df[date_col] >= filters["start_date"]]
 
-        if filters.get("campaign_type") and "Campaign type" in df.columns:
-            df = df[df["Campaign type"] == filters["campaign_type"]]
+        if filters.get("end_date") and date_col:
+            df = df[df[date_col] <= filters["end_date"]]
+
+        if filters.get("campaign_type") and campaign_type_col:
+            df = df[df[campaign_type_col] == filters["campaign_type"]]
 
         return df
 
@@ -916,58 +923,68 @@ class AnalyticsService:
 
     async def process_and_store_campaigns(
     self,
-    df: pl.DataFrame,
+    df: pl.DataFrame | pd.DataFrame,
     request,
     ):
         """
         Process all unique campaigns and store their
         metrics, graphs, filters and blob file info.
         """
+        logger.info(f"Processing and storing campaigns for request {request.id}")
 
         if df is None or len(df) == 0:
-            return
-
-        if "campaign_id" not in df.columns:
+            logger.warning("Empty dataframe received in process_and_store_campaigns")
             return
 
         if not isinstance(df, pl.DataFrame):
             df = pl.from_pandas(df)
 
+        if "campaign_id" not in df.columns:
+            logger.error(f"Missing 'campaign_id' column in dataframe. Available columns: {df.columns}")
+            return
+
         unique_campaigns = df.select("campaign_id").unique().to_series().to_list()
+        logger.info(f"Found {len(unique_campaigns)} unique campaigns to process")
 
         for campaign_id in unique_campaigns:
+            try:
+                campaign_df = df.filter(pl.col("campaign_id") == campaign_id)
+                
+                # Convert back to pandas for metric calculations that expect pandas
+                campaign_df_pd = campaign_df.to_pandas()
 
-            campaign_df = df.filter(pl.col("campaign_id") == campaign_id)
+                names = (
+                    campaign_df["campaign_name"]
+                    .drop_nulls()
+                    .unique()
+                    .to_list()
+                    if "campaign_name" in campaign_df.columns
+                    else None
+                )
+                campaign_name = names[0] if names else f"Campaign {campaign_id}"
 
-            names = (
-                campaign_df["campaign_name"]
-                .drop_nulls()
-                .unique()
-                .to_list()
-                if "campaign_name" in campaign_df.columns
-                else None
-            )
-            campaign_name = names[0] if names else None
-
-            summary_metrics = await asyncio.to_thread(
-                MetricsCalculator.calculate_summary_metrics,
-                campaign_df,
-            )
-
-            valid_metrics = AnalyticsService.filter_valid_metrics(df, request.metrics)
-            results = {}
-            if valid_metrics:
-                results = await asyncio.to_thread(
-                    AnalyticsService.compute_metrics,
-                    self,
-                    campaign_df,
-                    valid_metrics,
+                summary_metrics = await asyncio.to_thread(
+                    MetricsCalculator.calculate_summary_metrics,
+                    campaign_df_pd,
                 )
 
-            combined_metrics = {
-                **summary_metrics,
-                **results
-            }
+                valid_metrics = self.filter_valid_metrics(campaign_df_pd, request.metrics)
+                results = {}
+                if valid_metrics:
+                    results = await asyncio.to_thread(
+                        self.compute_metrics,
+                        campaign_df_pd,
+                        valid_metrics,
+                    )
+
+                combined_metrics = {
+                    **summary_metrics,
+                    **results
+                }
+
+            except Exception as e:
+                logger.error(f"Error processing campaign {campaign_id}: {str(e)}", exc_info=True)
+                continue
 
             graphs = await asyncio.to_thread(
                 AnalyticsService.generate_campaign_graphs,

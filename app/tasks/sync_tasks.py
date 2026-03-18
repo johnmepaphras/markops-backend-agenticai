@@ -157,48 +157,32 @@ def sync_google_sheets_data(spreadsheet_id: str, operation: str = "read") -> dic
         raise
 
 
+@celery_app.task(name="app.tasks.sync_tasks.sync_all_profiles_task")
+def sync_all_profiles_task():
+    """
+    Celery task to trigger sync for all active profiles.
+    """
+    from app.analytics.cron_service import sync_all_profiles
+    asyncio.run(sync_all_profiles())
+    return {"status": "completed"}
+
+@celery_app.task(name="app.tasks.sync_tasks.sync_platform_history_task")
+def sync_platform_history_task(profile_id: str, platform: str):
+    """
+    Celery task for historical backfill/sync of a specific profile & platform.
+    """
+    from app.analytics.cron_service import sync_platform_history
+    asyncio.run(sync_platform_history(profile_id, platform))
+    return {"status": "completed", "profile_id": profile_id, "platform": platform}
+
 @celery_app.task(name="app.tasks.sync_tasks.sync_all_integrations")
 def sync_all_integrations() -> dict:
     """
     Sync all integrations.
-    
-    Returns:
-        Sync result
     """
     logger.info("sync_all_integrations_task_started")
-    
-    results = {}
-    
-    try:
-        # Sync SEMrush
-        try:
-            sync_semrush_data.delay()
-            results["semrush"] = "queued"
-        except Exception as e:
-            logger.error("failed_to_queue_semrush", error=str(e))
-            results["semrush"] = "failed"
-        
-        # Sync Facebook Ads
-        try:
-            # sync_facebook_ads_data.delay()
-            results["facebook_ads"] = "queued"
-        except Exception as e:
-            logger.error("failed_to_queue_facebook_ads", error=str(e))
-            results["facebook_ads"] = "failed"
-        
-        # Sync Google Ads
-        try:
-            # sync_google_ads_data.delay()
-            results["google_ads"] = "queued"
-        except Exception as e:
-            logger.error("failed_to_queue_google_ads", error=str(e))
-            results["google_ads"] = "failed"
-        
-        logger.info("sync_all_integrations_task_completed", results=results)
-        return {"status": "success", "results": results}
-    except Exception as e:
-        logger.error("sync_all_integrations_task_failed", error=str(e))
-        raise
+    sync_all_profiles_task.delay()
+    return {"status": "success", "message": "Global sync triggered"}
 
 # @celery_app.task(bind=True, name="app.tasks.sync_tasks.run_analytics_task")
 # def run_analytics_task(self, request_id: uuid.UUID):

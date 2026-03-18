@@ -20,15 +20,37 @@ def micros_to_currency(value: int | None) -> float:
         return 0.0
     return round(value / MICROS_DIVISOR, 6)
 
-class GoogleAdsClient(BaseIntegration):
+from app.integrations.base import BaseIntegration, MarketingIntegrationStrategy
+
+class GoogleAdsClient(BaseIntegration, MarketingIntegrationStrategy):
     """Client for Google Ads API integration."""
 
-    def __init__(self, credentials: dict, customer_id: str):
+    def __init__(self, credentials: dict, customer_id: str = None):
         """Initialize Google Ads client."""
         super().__init__()
         self.client = None
         self.credentials = credentials
-        self.customer_id = customer_id
+        self.customer_id = customer_id or credentials.get("GOOGLE_ADS_CUSTOMER_ID")
+
+    def get_platform_name(self) -> str:
+        return "google_ads"
+
+    def validate_credentials(self) -> tuple[bool, str]:
+        required_keys = [
+            "GOOGLE_ADS_CUSTOMER_ID",
+            "GOOGLE_ADS_DEVELOPER_TOKEN",
+            "GOOGLE_ADS_CLIENT_ID",
+            "GOOGLE_ADS_CLIENT_SECRET",
+            "GOOGLE_ADS_REFRESH_TOKEN",
+        ]
+        missing = [k for k in required_keys if k not in self.credentials]
+        if missing:
+            return False, f"Missing keys: {', '.join(missing)}"
+        return True, ""
+
+    async def fetch_historical_data(self, start_date: str, end_date: str) -> Any:
+        """Standardized historical data fetch for Google Ads."""
+        return await self.get_performance_metrics(date_from=start_date, date_to=end_date)
 
     async def authenticate(self) -> bool:
         """

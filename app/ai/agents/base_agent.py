@@ -3,8 +3,10 @@ import asyncio
 from agno.agent import Agent, RunOutput
 from app.ai.schemas import CampaignSummaryResponse
 from app.models.llms import get_llm
+from app.config import get_settings
 
 llm = get_llm()
+settings = get_settings()
 
 def get_agent():
     agent = Agent(
@@ -49,11 +51,11 @@ When comparing metrics:
 3. ALERT GENERATION
 
 Generate alerts ONLY when:
-- Spend increases >25% without proportional conversion growth
-- Conversions decrease >20%
-- CTR drops >15%
-- CPC increases >20%
-- ROAS drops >20%
+- Spend increases >{settings.alert_spend_increase_threshold*100}% without proportional conversion growth
+- Conversions decrease >{settings.alert_conversions_decrease_threshold*100}%
+- CTR drops >{settings.alert_ctr_drop_threshold*100}%
+- CPC increases >{settings.alert_cpc_increase_threshold*100}%
+- ROAS drops >{settings.alert_roas_drop_threshold*100}%
 - Any strong negative efficiency pattern
 
 Each alert must include:

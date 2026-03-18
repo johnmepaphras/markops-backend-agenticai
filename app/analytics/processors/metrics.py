@@ -379,3 +379,119 @@ class MetricsCalculator:
             "active_campaigns": int(active_campaigns),
         }
 
+    @staticmethod
+    def calculate_period_comparison(current_df: pl.DataFrame, previous_df: pl.DataFrame) -> dict:
+        """
+        Calculate % Change between current and previous periods.
+        """
+        current = current_df.select([
+            pl.col("cost").sum().alias("spend"),
+            pl.col("conversions").sum().alias("leads"),
+            pl.col("clicks").sum().alias("clicks"),
+            pl.col("impressions").sum().alias("impressions"),
+        ]).to_dicts()[0]
+
+        previous = previous_df.select([
+            pl.col("cost").sum().alias("spend"),
+            pl.col("conversions").sum().alias("leads"),
+            pl.col("clicks").sum().alias("clicks"),
+            pl.col("impressions").sum().alias("impressions"),
+        ]).to_dicts()[0]
+
+        def pct_change(curr, prev):
+            if prev == 0:
+                return 0.0 if curr == 0 else 100.0
+            return ((curr - prev) / prev) * 100
+
+        # Derived metrics for current
+        curr_cpl = current["spend"] / current["leads"] if current["leads"] > 0 else 0
+        curr_ctr = (current["clicks"] / current["impressions"]) * 100 if current["impressions"] > 0 else 0
+        curr_cr = (current["leads"] / current["clicks"]) * 100 if current["clicks"] > 0 else 0
+
+        # Derived metrics for previous
+        prev_cpl = previous["spend"] / previous["leads"] if previous["leads"] > 0 else 0
+        prev_ctr = (previous["clicks"] / previous["impressions"]) * 100 if previous["impressions"] > 0 else 0
+        prev_cr = (previous["leads"] / previous["clicks"]) * 100 if previous["clicks"] > 0 else 0
+
+        return {
+            "spend": {
+                "current": current["spend"],
+                "previous": previous["spend"],
+                "percent_change": pct_change(current["spend"], previous["spend"])
+            },
+            "leads": {
+                "current": current["leads"],
+                "previous": previous["leads"],
+                "percent_change": pct_change(current["leads"], previous["leads"])
+            },
+            "cpl": {
+                "current": curr_cpl,
+                "previous": prev_cpl,
+                "percent_change": pct_change(curr_cpl, prev_cpl)
+            },
+            "ctr": {
+                "current": curr_ctr,
+                "previous": prev_ctr,
+                "percent_change": pct_change(curr_ctr, prev_ctr)
+            },
+            "conversion_rate": {
+                "current": curr_cr,
+                "previous": prev_cr,
+                "percent_change": pct_change(curr_cr, prev_cr)
+            }
+        }
+
+    @staticmethod
+    def evaluate_campaign_performance(df: pl.DataFrame, target_cpl: float = None, min_ctr: float = None) -> pl.DataFrame:
+        """
+        Flag campaigns with Green/Red status based on optimization indicators.
+        Adds: Spend Contribution (%), Lead Share (%), Status Flag.
+        """
+        total_spend = df.select(pl.col("cost").sum()).item()
+        total_leads = df.select(pl.col("conversions").sum()).item()
+
+        # Group by campaign
+        campaign_stats = df.group_by(["campaign_id", "campaign_name"]).agg([
+            pl.col("cost").sum().alias("spend"),
+            pl.col("conversions").sum().alias("leads"),
+            pl.col("clicks").sum().alias("clicks"),
+            pl.col("impressions").sum().alias("impressions"),
+        ])
+
+        # Calculate Contribution metrics
+        campaign_stats = campaign_stats.with_columns([
+            (pl.col("spend") / total_spend * 100).fill_nan(0).alias("spend_contribution_pct"),
+            (pl.col("leads") / total_leads * 100).fill_nan(0).alias("lead_share_pct"),
+            (pl.col("spend") / pl.col("leads")).fill_nan(0).fill_null(0).alias("cpl"),
+            ((pl.col("clicks") / pl.col("impressions")) * 100).fill_nan(0).alias("ctr"),
+        ])
+
+        # Apply flags
+        def get_flag(cpl, ctr):
+            is_red = False
+            if target_cpl and cpl > target_cpl:
+                is_red = True
+            if min_ctr and ctr < min_ctr:
+                is_red = True
+            
+            if is_red:
+                return "RED"
+            
+            if target_cpl and cpl < target_cpl:
+                return "GREEN"
+            
+            return "NEUTRAL"
+
+        # Note: In Polars, we prefer map_elements or when/then for speed
+        if target_cpl or min_ctr:
+            campaign_stats = campaign_stats.with_columns(
+                pl.struct(["cpl", "ctr"]).map_elements(
+                    lambda x: get_flag(x["cpl"], x["ctr"]),
+                    return_dtype=pl.Utf8
+                ).alias("performance_flag")
+            )
+        else:
+            campaign_stats = campaign_stats.with_columns(pl.lit("NEUTRAL").alias("performance_flag"))
+
+        return campaign_stats
+

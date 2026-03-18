@@ -154,6 +154,13 @@ class Settings(BaseSettings):
     enable_metrics: bool = Field(default=True, alias="ENABLE_METRICS")
     metrics_port: int = Field(default=9090, alias="METRICS_PORT")
 
+    # AI Alert Thresholds
+    alert_spend_increase_threshold: float = Field(default=0.25, alias="ALERT_SPEND_INCREASE_THRESHOLD")
+    alert_conversions_decrease_threshold: float = Field(default=0.20, alias="ALERT_CONVERSIONS_DECREASE_THRESHOLD")
+    alert_ctr_drop_threshold: float = Field(default=0.15, alias="ALERT_CTR_DROP_THRESHOLD")
+    alert_cpc_increase_threshold: float = Field(default=0.20, alias="ALERT_CPC_INCREASE_THRESHOLD")
+    alert_roas_drop_threshold: float = Field(default=0.20, alias="ALERT_ROAS_DROP_THRESHOLD")
+
 
 @lru_cache
 def get_settings() -> Settings:

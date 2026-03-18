@@ -18,17 +18,45 @@ logger = get_logger(__name__)
 settings = get_settings()
 
 
-class FacebookAdsClient(BaseIntegration):
+from app.integrations.base import BaseIntegration, MarketingIntegrationStrategy
+
+class FacebookAdsClient(BaseIntegration, MarketingIntegrationStrategy):
     """Client for Facebook Ads API integration."""
 
     def __init__(self, credentials: dict):
         """Initialize Facebook Ads client."""
         super().__init__(
-            api_key=credentials["FACEBOOK_ACCESS_TOKEN"],
+            api_key=credentials.get("FACEBOOK_ACCESS_TOKEN"),
         )
-        self.app_id = credentials["FACEBOOK_APP_ID"]
-        self.app_secret = credentials["FACEBOOK_APP_SECRET"]
+        self.credentials = credentials
+        self.app_id = credentials.get("FACEBOOK_APP_ID")
+        self.app_secret = credentials.get("FACEBOOK_APP_SECRET")
         self.api: FacebookAdsApi | None = None
+
+    def get_platform_name(self) -> str:
+        return "facebook_ads"
+
+    def validate_credentials(self) -> tuple[bool, str]:
+        required_keys = [
+            "FACEBOOK_APP_ID",
+            "FACEBOOK_APP_SECRET",
+            "FACEBOOK_ACCESS_TOKEN",
+        ]
+        missing = [k for k in required_keys if k not in self.credentials]
+        if missing:
+            return False, f"Missing keys: {', '.join(missing)}"
+        return True, ""
+
+    async def fetch_historical_data(self, start_date: str, end_date: str) -> Any:
+        """Standardized historical data fetch for Facebook Ads."""
+        account_id = self.credentials.get("FACEBOOK_APP_ID")
+        if not account_id:
+             raise ValueError("FACEBOOK_APP_ID missing from credentials")
+        return await self.get_insights(
+            account=AdAccount(f"act_{account_id}"),
+            date_from=start_date,
+            date_to=end_date
+        )
 
     async def authenticate(self) -> bool:
         """

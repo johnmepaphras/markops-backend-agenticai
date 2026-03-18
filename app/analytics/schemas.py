@@ -115,7 +115,6 @@ class AnalyticsFilters(BaseModel):
 class AnalyticsComputeRequest(BaseModel):
     source_type: str  # file | google_analytics | facebook_ads
     metrics: List[str]
-    filters: Optional[Dict[str, Any]] = None
     source_id: Optional[int] = None
     account_id: Optional[str] = None
     filters: Optional[AnalyticsFilters] = None
