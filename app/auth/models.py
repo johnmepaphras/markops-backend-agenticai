@@ -197,7 +197,23 @@ class Profile(Base):
         Date, nullable=True
     )
 
+    google_last_synced_at: Mapped[Optional[date]] = mapped_column(
+        Date, nullable=True
+    )
+
+    facebook_last_synced_at: Mapped[Optional[date]] = mapped_column(
+        Date, nullable=True
+    )
+
     initial_backfill_completed: Mapped[bool] = mapped_column(
+        Boolean, default=False
+    )
+
+    google_backfill_completed: Mapped[bool] = mapped_column(
+        Boolean, default=False
+    )
+
+    facebook_backfill_completed: Mapped[bool] = mapped_column(
         Boolean, default=False
     )
 

@@ -259,8 +259,6 @@ class AnalyticsService:
             
         return TrendData(interval=interval, data=points)
 
-        return results
-
     async def get_platform_performance(
         self, start_date: date, end_date: date
     ) -> list[PlatformPerformance]:
@@ -1143,13 +1141,20 @@ class AnalyticsService:
 
     async def get_dashboard(self, client_id: str, source_type: Optional[str] = None, start_date: Optional[str] = None, end_date: Optional[str] = None):
         try:
+            # Map source_type to standardized source_type if needed
+            effective_source_type = source_type
+            if source_type == "facebook_ads":
+                effective_source_type = "facebook_ads"
+            elif source_type == "google_analytics":
+                effective_source_type = "google_analytics"
+
             stmt = select(AnalyticsRequest).where(
                 AnalyticsRequest.account_id == client_id
             )
 
-            if source_type:
+            if effective_source_type:
                 stmt = stmt.where(
-                    AnalyticsRequest.source_type == source_type
+                    AnalyticsRequest.source_type == effective_source_type
                 )
 
             if start_date and end_date:

@@ -5,12 +5,13 @@ from datetime import date, datetime, timedelta
 from typing import Annotated, Optional
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, File, HTTPException, Query, UploadFile, Request
+from fastapi import APIRouter, Depends, File, HTTPException, Query, UploadFile, Request, BackgroundTasks
 import pandas as pd
 from sqlalchemy.ext.asyncio import AsyncSession
 from app.limiter import limiter
 
 from app.analytics.models import ReportUpload
+from app.analytics.cron_service import fetch_google_analytics_data_history, fetch_facebook_analytics_data_history
 from app.analytics.schemas import (
     AnalyticsComputeRequest,
     CampaignPerformance,
@@ -256,4 +257,25 @@ async def get_analytics(
     _: dict = Depends(require_role("analyst", "clientadmin", "admin", "user", "viewer", "superadmin")),
 ):
     return await service.get_analytics_result(request_id)
+
+@router.post("/populate-profile-data/{profile_id}")
+async def populate_profile_data(
+    profile_id: str,
+    background_tasks: BackgroundTasks,
+    # client_id: CurrentClientId,
+    # service: AnalyticsService = Depends(get_analytics_service),
+    # _: dict = Depends(require_role("analyst", "clientadmin", "admin", "superadmin")),
+):
+    """
+    Manually triggers historical data backfill for a given profile ID for both Google and Facebook Ads.
+    Runs asynchronously in the background.
+    """
+    # Trigger the background tasks for the specific profile
+    # background_tasks.add_task(fetch_google_analytics_data_history, target_profile_id=profile_id)
+    background_tasks.add_task(fetch_facebook_analytics_data_history, target_profile_id=profile_id)
+    
+    return {
+        "status": "Accepted",
+        "message": f"Historical data sync triggered in background for profile {profile_id}"
+    }
 

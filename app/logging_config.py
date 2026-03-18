@@ -51,11 +51,28 @@ def configure_logging() -> None:
     )
 
     # Configure standard library logging
+    log_level = getattr(logging, settings.log_level.upper(), logging.INFO)
     logging.basicConfig(
         format="%(message)s",
         stream=sys.stdout,
-        level=getattr(logging, settings.log_level.upper()),
+        level=log_level,
+        force=True,  # Force reconfiguration even if already configured
     )
+
+    # Ensure application loggers are at the correct level
+    root_logger = logging.getLogger()
+    root_logger.setLevel(log_level)
+    
+    # Configure specific loggers
+    logging.getLogger("app").setLevel(log_level)
+    logging.getLogger("app.analytics").setLevel(log_level)
+    logging.getLogger("app.integrations").setLevel(log_level)
+    
+    # Suppress overly verbose third-party loggers
+    logging.getLogger("sqlalchemy.engine").setLevel(logging.WARNING)
+    logging.getLogger("sqlalchemy.pool").setLevel(logging.WARNING)
+    logging.getLogger("asyncio").setLevel(logging.WARNING)
+    logging.getLogger("urllib3").setLevel(logging.WARNING)
 
 
 def get_logger(name: str) -> structlog.stdlib.BoundLogger:

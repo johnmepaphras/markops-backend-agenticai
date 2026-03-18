@@ -183,10 +183,12 @@ class FacebookAdsClient(BaseIntegration):
         params = {
             "time_range": {"since": date_from, "until": date_to},
             "level": level,
+            "time_increment": 1,
         }
 
         insights = account.get_insights(
             fields=[
+                "date_start",
                 AdsInsights.Field.campaign_id,
                 AdsInsights.Field.campaign_name,
                 AdsInsights.Field.impressions,
@@ -207,6 +209,7 @@ class FacebookAdsClient(BaseIntegration):
 
         for row in insights:
             metrics.append({
+                "date": row.get("date_start"),
                 "campaign_id": row.get("campaign_id"),
                 "campaign_name": row.get("campaign_name"),
                 "campaign_status": row.get("campaign_status") or row.get("effective_status"),
@@ -230,6 +233,9 @@ class FacebookAdsClient(BaseIntegration):
         
         Args:
             **kwargs: Sync parameters (account_id, date_from, date_to)
+            
+        Raises:
+            ValueError: If authentication fails or account_id is missing
         """
         account_id = kwargs.get("account_id")
         if not account_id:
@@ -238,7 +244,11 @@ class FacebookAdsClient(BaseIntegration):
         logger.info("facebook_ads_sync_started", account_id=account_id)
 
         try:
-            await self.authenticate()
+            # Authenticate and check result
+            authenticated = await self.authenticate()
+            if not authenticated:
+                raise ValueError("Facebook Ads authentication failed: Invalid credentials or configuration")
+            
             account = AdAccount(f"act_{account_id}")
 
             # Fetch campaigns
@@ -266,6 +276,7 @@ class FacebookAdsClient(BaseIntegration):
                 ads_count=len(ads),
                 insights_count=len(insights),
             )
+            return insights
 
         except Exception as e:
             logger.error("facebook_ads_sync_failed", account_id=account_id, error=str(e))
@@ -278,31 +289,56 @@ class FacebookAdsClient(BaseIntegration):
     date_to: str,
     level: str = "campaign",
     ) -> pd.DataFrame:
-        await self.authenticate()
+        """
+        Fetch insights as a DataFrame with proper error handling.
+        
+        Args:
+            account_id: Facebook Ad Account ID
+            date_from: Start date (YYYY-MM-DD)
+            date_to: End date (YYYY-MM-DD)
+            level: Aggregation level (campaign, adset, ad, account)
+            
+        Returns:
+            DataFrame with insights data
+        """
+        try:
+            authenticated = await self.authenticate()
+            if not authenticated:
+                logger.error(f"Facebook Ads authentication failed for account {account_id}")
+                return pd.DataFrame()
 
-        account = AdAccount(f"act_{account_id}")
+            account = AdAccount(f"act_{account_id}")
 
-        currency = await self.get_account_currency(account)
+            currency = await self.get_account_currency(account)
 
-        insights = await self.get_insights(
-            account=account,
-            date_from=date_from,
-            date_to=date_to,
-            level=level,
-        )
+            logger.info(f"Fetching Facebook Ads insights from {date_from} to {date_to} for account {account_id}")
+            
+            insights = await self.get_insights(
+                account=account,
+                date_from=date_from,
+                date_to=date_to,
+                level=level,
+            )
 
-        if not insights:
+            if not insights:
+                logger.warning(f"No insights data returned for account {account_id} from {date_from} to {date_to}")
+                return pd.DataFrame()
+
+            logger.info(f"Retrieved {len(insights)} insight records for account {account_id}")
+
+            for row in insights:
+                row["currency"] = currency
+
+            df = pd.DataFrame(insights)
+
+            # Normalize column names early
+            df.columns = [c.lower() for c in df.columns]
+
+            return df
+            
+        except Exception as e:
+            logger.error(f"Error fetching Facebook Ads insights for account {account_id}: {str(e)}", exc_info=True)
             return pd.DataFrame()
-
-        for row in insights:
-            row["currency"] = currency
-
-        df = pd.DataFrame(insights)
-
-        # Normalize column names early
-        df.columns = [c.lower() for c in df.columns]
-
-        return df
 
     @staticmethod
     def to_int(value):

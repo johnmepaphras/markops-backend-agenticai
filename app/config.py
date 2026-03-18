@@ -20,7 +20,7 @@ class Settings(BaseSettings):
     # Application
     app_name: str = Field(default="MarkOps", alias="APP_NAME")
     app_version: str = Field(default="0.1.0", alias="APP_VERSION")
-    debug: bool = Field(default=False, alias="DEBUG")
+    debug: bool = Field(default=True, alias="INFO")
     environment: Literal["development", "dev", "staging", "production", "prod"] = Field(
         default="dev", alias="ENVIRONMENT"
     )
@@ -147,7 +147,7 @@ class Settings(BaseSettings):
     rate_limit_burst: int = Field(default=10, alias="RATE_LIMIT_BURST")
 
     # Logging
-    log_level: str = Field(default="INFO", alias="LOG_LEVEL")
+    log_level: str = Field(default="DEBUG", alias="LOG_LEVEL")
     log_format: Literal["json", "console"] = Field(default="json", alias="LOG_FORMAT")
 
     # Monitoring

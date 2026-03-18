@@ -49,6 +49,7 @@ dependencies = [
     "slowapi>=0.1.9",
     "cachetools>=6.2.4",
     "agno>=2.5.3",
+    "ruff>=0.14.11",
 ]
 
 [project.optional-dependencies]

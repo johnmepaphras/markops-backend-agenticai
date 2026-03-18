@@ -279,11 +279,17 @@ class GoogleAdsClient(BaseIntegration):
         
         Args:
             **kwargs: Sync parameters (date_from, date_to)
+            
+        Raises:
+            AuthenticationError: If authentication fails
         """
         logger.info("google_ads_sync_started", customer_id=self.customer_id)
 
         try:
-            await self.authenticate()
+            # Authenticate and check result
+            authenticated = await self.authenticate()
+            if not authenticated:
+                raise GoogleAdsException("Authentication failed: Invalid credentials or configuration")
 
             # Fetch campaigns
             campaigns = await self.get_campaigns()
