@@ -23,11 +23,16 @@ class FacebookAdsClient(BaseIntegration):
 
     def __init__(self, credentials: dict):
         """Initialize Facebook Ads client."""
+        access_token = credentials.get("FACEBOOK_ACCESS_TOKEN")
+        if not access_token:
+            logger.error("facebook_access_token_missing_in_credentials")
+            # You might want to raise an error here or handle it in authenticate
+            
         super().__init__(
-            api_key=credentials["FACEBOOK_ACCESS_TOKEN"],
+            api_key=access_token or "",
         )
-        self.app_id = credentials["FACEBOOK_APP_ID"]
-        self.app_secret = credentials["FACEBOOK_APP_SECRET"]
+        self.app_id = credentials.get("FACEBOOK_APP_ID")
+        self.app_secret = credentials.get("FACEBOOK_APP_SECRET")
         self.api: FacebookAdsApi | None = None
 
     async def authenticate(self) -> bool:

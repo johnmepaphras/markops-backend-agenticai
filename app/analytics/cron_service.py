@@ -140,7 +140,10 @@ async def fetch_google_analytics_data_history():
             clients = result.scalars().unique().all()
 
             for client in clients:
+                print(f"processing clint {client}")
                 for profile in client.profiles:
+
+                    print(f"processing clint {client}")
 
                     if not profile.is_active:
                         continue
@@ -148,7 +151,7 @@ async def fetch_google_analytics_data_history():
                     if not profile.credentials:
                         continue
 
-                    if not profile.credentials.get("is_google_verified"):
+                    if not profile.credentials.get("is_google_active"):
                         continue
 
                     account_id = client.id
@@ -250,6 +253,145 @@ async def fetch_google_analytics_data_history():
 
     except Exception as e:
         logger.error(f"Error in GA cron job: {str(e)}")
+
+async def fetch_facebook_analytics_data_history():
+
+    try:
+        logger.info(f"Running FA fetch at: {datetime.utcnow()}")
+
+        async with AsyncSessionLocal() as session:
+
+            result = await session.execute(
+                select(Client)
+                .where(Client.is_active == True)
+                .options(selectinload(Client.profiles))
+            )
+
+            clients = result.scalars().unique().all()
+
+            for client in clients:
+                print(f'In Client {client}')
+                for profile in client.profiles:
+                    print(f'In Profile {profile}')
+
+                    if not profile.is_active:
+                        continue
+
+                    if not profile.credentials:
+                        continue
+
+                    if not profile.credentials.get("is_facebook_active"):
+                        continue
+
+                    account_id = client.id
+                    if not account_id:
+                        print(f'client is {account_id}')
+                        continue
+
+                    today = datetime.utcnow().date()
+                    print("today= ", today)
+
+                    if not profile.initial_backfill_completed or profile.initial_backfill_completed:
+                        print('Profile not backfilled')
+                        start_date = today
+                        if profile.last_synced_at:
+                            start_date = profile.last_synced_at + timedelta(days=1)
+
+                        else:
+                            two_years_ago = today - relativedelta(years=2)
+
+                            if profile.campaign_start_date:
+                                start_date = max(profile.campaign_start_date, two_years_ago)
+                            else:
+                                start_date = two_years_ago
+
+                        monthly_ranges = generate_calendar_month_ranges(
+                            start_date,
+                            today
+                        )
+
+                        for month_start, month_end in monthly_ranges:
+
+                            print('month_start= ', month_start)
+                            print('month_end= ', month_end)
+
+                            payload = AnalyticsComputeRequest(
+                                source_type="facebook_ads",
+                                # metrics=[
+                                #     'ctr', 'cpc', 'roas',
+                                #     'conversion_rate', 'cac',
+                                #     'cpm', 'aov'
+                                # ],
+                                metrics=['ctr', 'conversion_rate', 'cpc', 'cpm'],
+                                account_id=str(account_id),
+                                credentials=profile.credentials,
+                                profile_id=str(profile.id),
+                                filters={
+                                    "start_date": month_start.isoformat(),
+                                    "end_date": month_end.isoformat(),
+                                }
+                            )
+
+                            print('payload=', payload)
+
+                            await run_analytics(payload)
+
+                            print('run_analytics ended')
+
+                            profile.last_synced_at = month_end
+                            await session.commit()
+
+                            logger.info(
+                                f"Backfilled {month_start} → {month_end} "
+                                f"for {client.name}"
+                            )
+
+                        profile.initial_backfill_completed = True
+                        await session.commit()
+
+                        continue
+
+                    start_date = (
+                        profile.last_synced_at + timedelta(days=1)
+                        if profile.last_synced_at
+                        else today
+                    )
+
+                    if start_date > today:
+                        continue
+
+                    payload = AnalyticsComputeRequest(
+                        source_type="facebook_ads",
+                        # metrics=[
+                        #     'ctr', 'cpc', 'roas',
+                        #     'conversion_rate', 'cac',
+                        #     'cpm', 'aov'
+                        # ],
+                        metrics=['ctr', 'conversion_rate', 'cpc', 'cpm'],
+                        account_id=str(account_id),
+                        credentials=profile.credentials,
+                        profile_id=str(profile.id),
+                        filters={
+                            "start_date": start_date.isoformat(),
+                            "end_date": today.isoformat(),
+                        }
+                    )
+
+                    await run_analytics(payload)
+
+                    profile.last_synced_at = today
+                    await session.commit()
+
+                    logger.info(
+                        f"Incremental sync {start_date} → {today} "
+                        f"for {client.name}"
+                    )
+
+        logger.info("-----------------------------------FINISHED-------------------------------------------")
+        logger.info("Facebook Analytics data sync completed")
+
+    except Exception as e:
+        logger.error(f"Error in FA cron job: {str(e)}")
 
 async def fetch_facebook_analytics_data():
     try:
@@ -381,7 +523,7 @@ async def run_analytics(payload: AnalyticsComputeRequest):
                     await asyncio.sleep(RETRY_DELAY)  # optional delay before retry
                 else:
                     break
-        await service.fail_request(request.id, str(e))
+        await service.fail_request(request.id, str(last_exception))
 
 async def resolve_source(request, credentials: dict):
     async with AsyncSessionLocal() as session:
@@ -418,7 +560,7 @@ async def resolve_source(request, credentials: dict):
                 start_date=request.filters["start_date"],
                 end_date=request.filters["end_date"],
             )
-            local_path = await save_df_to_excel_async(df, 'google_analytics')
+            local_path = await save_df_to_excel_async(df, 'facebook_ads')
             blob_url = await asyncio.to_thread(
                 upload_file_to_blob,
                 local_file_path=local_path,
@@ -441,7 +583,12 @@ async def fetch_facebook_ads_dataframe(
     end_date: str,
 ) -> pd.DataFrame:
 
-    account_id = credentials["FACEBOOK_APP_ID"]
+    account_id = credentials.get("FACEBOOK_AD_ACCOUNT_ID")
+    if not account_id:
+        # Fallback to FACEBOOK_APP_ID if for some reason it was using that, 
+        # but usually it should be the ad account ID
+        account_id = credentials.get("FACEBOOK_APP_ID")
+        
     async with FacebookAdsClient(credentials) as client:
         rows = await client.fetch_insights_df(
             account_id=account_id,

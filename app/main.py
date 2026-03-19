@@ -10,7 +10,12 @@ from prometheus_client import make_asgi_app
 from slowapi.errors import RateLimitExceeded
 
 from app.limiter import limiter
-from app.analytics.cron_service import fetch_facebook_analytics_data, fetch_google_analytics_data, fetch_google_analytics_data_history
+from app.analytics.cron_service import (
+    fetch_facebook_analytics_data,
+    fetch_facebook_analytics_data_history,
+    fetch_google_analytics_data,
+    fetch_google_analytics_data_history,
+)
 from app.config import get_settings
 from app.logging_config import configure_logging, get_logger
 from app.middleware.rate_limit import RateLimitMiddleware
@@ -62,9 +67,20 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
     )
     scheduler.add_job(
         fetch_google_analytics_data_history,
-        #IntervalTrigger(seconds=60),
-        CronTrigger(day_of_week="sun", hour=0, minute=0, timezone="Asia/Kolkata"),  # Sunday
+        # IntervalTrigger(seconds=60),
+        CronTrigger(
+            day_of_week="sun", hour=0, minute=0, timezone="Asia/Kolkata"
+        ),  # Sunday
         id="ga_history_job",
+        replace_existing=True,
+    )
+    scheduler.add_job(
+        fetch_facebook_analytics_data_history,
+        # IntervalTrigger(seconds=60),
+        CronTrigger(
+            day_of_week="sun", hour=2, minute=0, timezone="Asia/Kolkata"
+        ),  # Sunday 2AM
+        id="fa_history_job",
         replace_existing=True,
     )
     scheduler.start()
@@ -173,10 +189,29 @@ async def root() -> dict[str, str]:
     Returns:
         API information
     """
+
     return {
         "message": f"Welcome to {settings.app_name}",
         "version": settings.app_version,
         "docs": "/docs",
+    }
+
+@app.get("/populate", tags=["Populate"])
+async def populate() -> dict[str, str]:
+    """
+    Root endpoint with API information.
+    
+    Returns:
+        API information
+    """
+
+    print('populating facebook analytics data')
+    await fetch_facebook_analytics_data_history()
+
+    # print('populating google analytics data')
+    # await fetch_google_analytics_data_history()
+    return {
+        "message": "populated fb data",
     }
 
 

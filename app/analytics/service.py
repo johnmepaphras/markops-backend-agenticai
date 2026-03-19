@@ -30,8 +30,6 @@ from app.analytics.schemas import (
     UnifiedMetric,
 )
 from app.analytics.validators import CAMPAIGN_REPORT_COLUMNS
-from app.integrations.facebook_ads.client import FacebookAdsClient
-from app.integrations.google_ads.client import GoogleAdsClient
 from app.integrations.semrush.client import SEMrushClient
 from app.logging_config import get_logger
 from app.utils.blob_storage import upload_file_to_blob
@@ -52,9 +50,9 @@ class AnalyticsService:
         semrush_client: SEMrushClient | None = None,
     ):
         self.session = session
-        # self.facebook_client = facebook_client or FacebookAdsClient()
+        # self.facebook_client = FacebookAdsClient()
         # self.google_ads_client = google_ads_client or GoogleAdsClient()
-        self.semrush_client = semrush_client or SEMrushClient()
+        # self.semrush_client = semrush_client or SEMrushClient()
         self.calculator = MetricsCalculator()
 
     async def get_dashboard_metrics(
@@ -258,8 +256,6 @@ class AnalyticsService:
             ))
             
         return TrendData(interval=interval, data=points)
-
-        return results
 
     async def get_platform_performance(
         self, start_date: date, end_date: date
@@ -918,24 +914,36 @@ class AnalyticsService:
 
     async def process_and_store_campaigns(
     self,
-    df: pl.DataFrame,
+    df: Any,
     request,
     ):
         """
         Process all unique campaigns and store their
         metrics, graphs, filters and blob file info.
         """
+        logger.info(f"process_and_store_campaigns_started for request: {request.id}")
 
-        if df is None or len(df) == 0:
+        if df is None:
+            logger.warning("process_and_store_campaigns_received_none_df")
+            return
+
+        if len(df) == 0:
+            logger.warning("process_and_store_campaigns_received_empty_df")
             return
 
         if "campaign_id" not in df.columns:
+            logger.warning(f"process_and_store_campaigns_missing_campaign_id_column. Columns: {df.columns}")
             return
 
         if not isinstance(df, pl.DataFrame):
-            df = pl.from_pandas(df)
+            try:
+                df = pl.from_pandas(df)
+            except Exception as e:
+                logger.error(f"failed_to_convert_to_polars: {str(e)}")
+                return
 
         unique_campaigns = df.select("campaign_id").unique().to_series().to_list()
+        logger.info(f"processing_{len(unique_campaigns)}_unique_campaigns")
 
         for campaign_id in unique_campaigns:
 
@@ -956,13 +964,12 @@ class AnalyticsService:
                 campaign_df,
             )
 
-            valid_metrics = AnalyticsService.filter_valid_metrics(df, request.metrics)
+            valid_metrics = AnalyticsService.filter_valid_metrics(campaign_df, request.metrics)
             results = {}
             if valid_metrics:
                 results = await asyncio.to_thread(
-                    AnalyticsService.compute_metrics,
-                    self,
-                    campaign_df,
+                    self.compute_metrics,
+                    campaign_df.to_pandas(),
                     valid_metrics,
                 )
 
@@ -1028,21 +1035,28 @@ class AnalyticsService:
             campaign_record = CampaignAnalytics(
                 id=uuid.uuid4(),
                 analytics_request_id=request.id,
-                profile_id = request.profile_id,
-                client_id = request.account_id,
+                profile_id=str(request.profile_id) if request.profile_id else None,
+                client_id=str(request.account_id) if request.account_id else None,
                 campaign_id=str(campaign_id),
                 campaign_name=campaign_name,
                 source_type=request.source_type,
                 metrics=combined_metrics,
                 graphs=graphs,
-                filters=request.filters or {},
-                file_info=file_info,
-                raw_data=raw_data,
+                filters=json_safe(request.filters) if request.filters else {},
+                file_info=json_safe(file_info),
+                raw_data=json_safe(raw_data),
             )
 
             self.session.add(campaign_record)
+            logger.info(f"campaign_record_added_to_session: {campaign_id}")
 
-        await self.session.commit()
+        try:
+            await self.session.commit()
+            logger.info(f"process_and_store_campaigns_committed_successfully: {request.id}")
+        except Exception as e:
+            logger.error(f"failed_to_commit_campaign_analytics: {str(e)}")
+            await self.session.rollback()
+            raise
 
     async def get_filters(self, client_id: str):
         stmt = (
@@ -1071,18 +1085,23 @@ class AnalyticsService:
         campaign = data.scalar_one_or_none()
 
         if not campaign:
-            raise HTTPException(status_code=404, detail="No Data Found")
+            raise HTTPException(status_code=204, detail="No Data Found")
 
         return campaign
     
     async def calculate_data_more_than_one_day(self, client_id: str, campaign_id: str, start_dt: date, end_dt: date):
+        start = pd.to_datetime(start_dt)
+        end = pd.to_datetime(end_dt)
+        delta = (end - start).days + 1
+        previous_start_dt = (start - timedelta(days=delta)).date()
+
         stmt = (
         select(CampaignAnalytics)
             .where(
                 CampaignAnalytics.client_id == client_id,
                 CampaignAnalytics.campaign_id == campaign_id,
-                cast(CampaignAnalytics.filters["start_date"].astext, Date) >= start_dt,
-                cast(CampaignAnalytics.filters["end_date"].astext, Date) <= end_dt,
+                cast(CampaignAnalytics.filters["end_date"].astext, Date) >= previous_start_dt,
+                cast(CampaignAnalytics.filters["start_date"].astext, Date) <= end_dt,
             )
         )
 
@@ -1201,13 +1220,13 @@ class AnalyticsService:
         if campaigns[0].source_type == 'facebook_ads':
             metrics = ['ctr', 'conversion_rate', 'cpc', 'cpm']
         
-        valid_metrics = AnalyticsService.filter_valid_metrics(df, metrics)
+        valid_metrics = AnalyticsService.filter_valid_metrics(current_df, metrics)
         results = {}
         if valid_metrics:
-            results = AnalyticsService.compute_metrics(self, df, valid_metrics)
+            results = AnalyticsService.compute_metrics(self, current_df, valid_metrics)
 
-        graphs = AnalyticsService.generate_graphs(self, df, valid_metrics)
-        summary_metrics = MetricsCalculator.calculate_summary_metrics(df)
+        graphs = AnalyticsService.generate_graphs(self, current_df, valid_metrics)
+        summary_metrics = MetricsCalculator.calculate_summary_metrics(current_df)
         combined_metrics = {
             **summary_metrics,
             **results
@@ -1395,11 +1414,11 @@ class AnalyticsService:
             )
 
     @staticmethod
-    def save_campaign_df_to_excel(df, source_type: str) -> str:
-        temp_dir = f"/tmp/{source_type}"
+    def save_campaign_df_to_excel(df, file_name: str) -> str:
+        temp_dir = "/tmp/campaigns"
         os.makedirs(temp_dir, exist_ok=True)
 
-        path = f"{temp_dir}.xlsx"
+        path = os.path.join(temp_dir, f"{file_name}.xlsx")
         if isinstance(df, pl.DataFrame):
             df = df.to_pandas()
         df.to_excel(path, index=False)

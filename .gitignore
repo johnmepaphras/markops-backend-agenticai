@@ -68,3 +68,5 @@ Thumbs.db
 
 # Alembic
 alembic/versions/*.pyc
+
+nest_port/node_modules
