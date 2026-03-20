@@ -186,9 +186,9 @@ async def get_campaign(
         cache_key = f"{client_id}:{campaign_id}:{start_date}:{end_date}"
 
         # Check cache
-        if cache_key in analytics_cache:
-            print('cached data')
-            return analytics_cache[cache_key]
+        # if cache_key in analytics_cache:
+            # print('cached data')
+            # return analytics_cache[cache_key]
         response = await service.calculate_data_more_than_one_day(str(client_id), campaign_id, start_dt, end_dt)
         analytics_cache[cache_key] = response
         return response
