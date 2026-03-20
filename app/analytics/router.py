@@ -190,7 +190,7 @@ async def get_campaign(
             # print('cached data')
             # return analytics_cache[cache_key]
         response = await service.calculate_data_more_than_one_day(str(client_id), campaign_id, start_dt, end_dt)
-        analytics_cache[cache_key] = response
+        # analytics_cache[cache_key] = response
         return response
 
 @router.get("/platforms", response_model=list[PlatformPerformance])
