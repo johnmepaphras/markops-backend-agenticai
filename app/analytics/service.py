@@ -1689,13 +1689,61 @@ class AnalyticsService:
             "id": report_id,
             "message": "Alert action updated successfully"
         }
+
+    @staticmethod
+    def get_current_data(base_df: pd.DataFrame, start: pd.Timestamp, end: pd.Timestamp) -> pd.DataFrame:
+        """Return rows whose date falls within [start, end]."""
+        mask = (base_df["date"] >= start) & (base_df["date"] <= end)
+        return base_df[mask].copy()
+ 
+    @staticmethod
+    def get_previous_data(base_df: pd.DataFrame, start: pd.Timestamp, end: pd.Timestamp) -> pd.DataFrame:
+        """
+        Return rows for the period immediately before [start, end].
+        The previous window has the same length as the current window.
+        e.g. current = 26-Oct → 27-Oct (2 days)
+             previous = 24-Oct → 25-Oct (2 days)
+        """
+        delta = (end - start).days + 1          # number of days in current window
+        previous_end   = start - timedelta(days=1)
+        previous_start = previous_end - timedelta(days=delta - 1)
+ 
+        mask = (base_df["date"] >= previous_start) & (base_df["date"] <= previous_end)
+        return base_df[mask].copy()
+
+    @staticmethod
+    def _aggregate(df: pd.DataFrame) -> dict:
+        """Compute summary stats for a slice of the campaign DataFrame."""
+        if df.empty:
+            return {"leads": 0, "spend": 0.0, "ctr": 0.0, "cpl": 0.0}
+ 
+        leads       = df["conversions"].sum()   if "conversions"  in df.columns else 0
+        spend       = df["cost"].sum()          if "cost"         in df.columns else 0.0
+        clicks      = df["clicks"].sum()        if "clicks"       in df.columns else 0
+        impressions = df["impressions"].sum()   if "impressions"  in df.columns else 0
+ 
+        ctr = (clicks / impressions * 100) if impressions else 0.0   # percentage
+        cpl = (spend  / leads)             if leads       else 0.0
+ 
+        return {
+            "leads":  leads,
+            "spend":  spend,
+            "ctr":    ctr,
+            "cpl":    cpl,
+        }
+ 
+    @staticmethod
+    def _pct_change(curr, prev) -> float:
+        if prev == 0:
+            return 0.0
+        return round(((curr - prev) / prev) * 100, 2)
     
     async def calculate_all_campaigns_data(self, client_id: str, profile_id: str, source_type: str, start_date: Optional[str] = None, end_date: Optional[str] = None):
         stmt = (
         select(CampaignAnalytics)
             .where(
                 CampaignAnalytics.client_id == client_id,
-                AnalyticsRequest.profile_id == profile_id,
+                CampaignAnalytics.profile_id == profile_id,
                 CampaignAnalytics.source_type == source_type
             )
         )
@@ -1705,21 +1753,33 @@ class AnalyticsService:
 
         if not campaigns:
             return {}
-        
-        all_raw_data = []
 
+        start = pd.Timestamp(start_date)
+        end   = pd.Timestamp(end_date)
+
+        delta          = (end - start).days + 1
+        extended_start = start - timedelta(days=delta)
+
+        all_raw_data: list[dict] = []
+ 
         for row in campaigns:
-            if row.raw_data:
-                if isinstance(row.raw_data, list):
-                    for record in row.raw_data:
-                        if isinstance(record, dict):
-                            record_copy = {**record, "campaign_id": row.campaign_id}
-                            all_raw_data.append(record_copy)
-                else:
-                    if isinstance(row.raw_data, dict):
-                        record_copy = {**row.raw_data, "campaign_id": row.campaign_id}
-                        all_raw_data.append(record_copy)
+            if not row.raw_data:
+                continue
+ 
+            records = row.raw_data if isinstance(row.raw_data, list) else [row.raw_data]
+ 
+            for record in records:
+                if not isinstance(record, dict):
+                    continue
+ 
+                record_date = pd.to_datetime(record.get("date"), errors="coerce")
 
+                if pd.isna(record_date):
+                    continue
+
+                if extended_start <= record_date <= end:
+                    all_raw_data.append({**record, "campaign_id": row.campaign_id})
+ 
         if not all_raw_data:
             return {}
         
@@ -1731,92 +1791,38 @@ class AnalyticsService:
             else "INR"
         )
 
-        df = pd.DataFrame(all_raw_data)
-        df["date"] = pd.to_datetime(df["date"], errors="coerce")
-        df = df.dropna(subset=["date"])
-        start = pd.to_datetime(start_date)
-        end = pd.to_datetime(end_date)
+        base_df = pd.DataFrame(all_raw_data)
+        base_df = base_df.drop_duplicates(subset=["campaign_id", "date"])
+        base_df["date"] = pd.to_datetime(base_df["date"], errors="coerce")
+        base_df = base_df.dropna(subset=["date"])
 
-        delta = (end - start).days + 1
+        current_df  = self.get_current_data(base_df, start, end)
+        previous_df = self.get_previous_data(base_df, start, end)
 
-        previous_start = start - timedelta(days=delta)
-        previous_end = start - timedelta(days=1)
-        current_df = df[(df["date"] >= start) & (df["date"] <= end)]
-
-        previous_df = df[
-            (df["date"] >= previous_start) & (df["date"] <= previous_end)
-        ]
-
-        if previous_df.empty:
-            previous = {"leads": 0, "spend": 0, "ctr": 0, "cpl": 0}
-
-        def aggregate(df):
-            leads = df.get("conversions", pd.Series()).sum()
-            spend = df.get("cost", pd.Series()).sum()
-            clicks = df.get("clicks", pd.Series()).sum()
-            impressions = df.get("impressions", pd.Series()).sum()
-
-            ctr = (clicks / impressions) if impressions else 0
-            cpl = (spend / leads) if leads else 0
-
-            return {
-                "leads": leads,
-                "spend": spend,
-                "ctr": ctr,
-                "cpl": cpl,
-            }
-        
-        def pct_change(curr, prev):
-            if prev == 0:
-                return 0
-            return ((curr - prev) / prev) * 100
-        
-        current = aggregate(current_df)
-        previous = aggregate(previous_df)
+        current  = self._aggregate(current_df)
+        previous = self._aggregate(previous_df)
 
         comparison_metrics = {
-            "leads": {
-                "current": current["leads"],
-                "previous": previous["leads"],
-                "change": pct_change(current["leads"], previous["leads"]),
-            },
-            "spend": {
-                "current": current["spend"],
-                "previous": previous["spend"],
-                "change": pct_change(current["spend"], previous["spend"]),
-            },
-            "cpl": {
-                "current": current["cpl"],
-                "previous": previous["cpl"],
-                "change": pct_change(current["cpl"], previous["cpl"]),
-            },
-            "ctr": {
-                "current": current["ctr"],
-                "previous": previous["ctr"],
-                "change": pct_change(current["ctr"], previous["ctr"]),
-            },
+            metric: {
+                "current":  current[metric],
+                "previous": previous[metric],
+                "change":   self._pct_change(current[metric], previous[metric]),
+            }
+            for metric in ("leads", "spend", "cpl", "ctr")
         }
-
+ 
         comparison_graphs = [
             {
-                "graph_type": "comparison",
+                "graph_type":  "comparison",
                 "metric_name": key,
-                "graph_data": value
+                "graph_data":  value,
             }
             for key, value in comparison_metrics.items()
         ]
 
-        #For Rest Calculations
-        if "date" in df.columns:
-            df["date"] = pd.to_datetime(df["date"], errors="coerce")
+        main_df = current_df.copy()
 
-            if start_date:
-                df = df[df["date"] >= pd.to_datetime(start_date)]
-
-            if end_date:
-                df = df[df["date"] <= pd.to_datetime(end_date)]
-
-        if df.empty:
+        if main_df.empty:
             return {
                 "client_id": client_id,
                 "source_type": source_type,
@@ -1830,13 +1836,13 @@ class AnalyticsService:
             }
 
         metrics = ['ctr', 'conversion_rate', 'cpc', 'cpm']
-        valid_metrics = AnalyticsService.filter_valid_metrics(df, metrics)
+        valid_metrics = AnalyticsService.filter_valid_metrics(main_df, metrics)
         results = {}
         if valid_metrics:
-            results = AnalyticsService.compute_metrics(self, df, valid_metrics)
+            results = AnalyticsService.compute_metrics(self, main_df, valid_metrics)
 
-        graphs = AnalyticsService.generate_graphs(self, df, valid_metrics)
-        summary_metrics = MetricsCalculator.calculate_summary_metrics(df)
+        graphs = AnalyticsService.generate_graphs(self, main_df, valid_metrics)
+        summary_metrics = MetricsCalculator.calculate_summary_metrics(main_df)
         combined_metrics = {
             **summary_metrics,
             **results
