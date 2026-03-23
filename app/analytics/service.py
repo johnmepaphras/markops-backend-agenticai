@@ -1450,13 +1450,15 @@ class AnalyticsService:
 
         return graphs
 
-    async def get_campaign_list(self, client_id: str, source_type: Optional[str] = None):
+    async def get_campaign_list(self, client_id: str, profile_id: str, source_type: Optional[str] = None):
 
         stmt = select(
             CampaignAnalytics.campaign_id,
+            CampaignAnalytics.profile_id,
             CampaignAnalytics.campaign_name,
             CampaignAnalytics.filters,
-            CampaignAnalytics.source_type
+            CampaignAnalytics.source_type,
+            CampaignAnalytics.raw_data,
         ).where(CampaignAnalytics.client_id == client_id)
 
         if source_type:
@@ -1472,6 +1474,7 @@ class AnalyticsService:
                 "campaign_name": row.campaign_name,
                 "source_type": row.source_type,
                 "filters": row.filters,
+                "status": row.raw_data[0].get("campaign_status") if row.raw_data else None
             }
             for row in result.all()
         ]
@@ -1796,31 +1799,32 @@ class AnalyticsService:
         base_df["date"] = pd.to_datetime(base_df["date"], errors="coerce")
         base_df = base_df.dropna(subset=["date"])
 
-        current_df  = self.get_current_data(base_df, start, end)
-        previous_df = self.get_previous_data(base_df, start, end)
+        # current_df  = self.get_current_data(base_df, start, end)
+        # previous_df = self.get_previous_data(base_df, start, end)
 
-        current  = self._aggregate(current_df)
-        previous = self._aggregate(previous_df)
+        # current  = self._aggregate(current_df)
+        # previous = self._aggregate(previous_df)
 
-        comparison_metrics = {
-            metric: {
-                "current":  current[metric],
-                "previous": previous[metric],
-                "change":   self._pct_change(current[metric], previous[metric]),
-            }
-            for metric in ("leads", "spend", "cpl", "ctr")
-        }
+        # comparison_metrics = {
+        #     metric: {
+        #         "current":  current[metric],
+        #         "previous": previous[metric],
+        #         "change":   self._pct_change(current[metric], previous[metric]),
+        #     }
+        #     for metric in ("leads", "spend", "cpl", "ctr")
+        # }
  
-        comparison_graphs = [
-            {
-                "graph_type":  "comparison",
-                "metric_name": key,
-                "graph_data":  value,
-            }
-            for key, value in comparison_metrics.items()
-        ]
+        # comparison_graphs = [
+        #     {
+        #         "graph_type":  "comparison",
+        #         "metric_name": key,
+        #         "graph_data":  value,
+        #     }
+        #     for key, value in comparison_metrics.items()
+        # ]
 
-        main_df = current_df.copy()
+        # main_df = current_df.copy()
+        main_df = self.get_current_data(base_df, start, end)
 
         if main_df.empty:
             return {
@@ -1859,6 +1863,242 @@ class AnalyticsService:
                 "start_date": start_date,
                 "end_date": end_date
             },
+            # "comparison_metrics": comparison_metrics,
+            # "comparison_graphs": comparison_graphs,
+        }
+
+    async def calculate_dashboard_comparison_metrics(self, client_id: str, profile_id: str, source_type: str, start_date: str, end_date: str, previous_start_date: str, previous_end_date: str):
+        stmt = (
+        select(CampaignAnalytics)
+            .where(
+                CampaignAnalytics.client_id == client_id,
+                CampaignAnalytics.profile_id == profile_id,
+                CampaignAnalytics.source_type == source_type
+            )
+        )
+
+        result = await self.session.execute(stmt)
+        campaigns = result.scalars().all()
+
+        if not campaigns:
+            return {}
+
+        all_raw_data: list[dict] = []
+ 
+        for row in campaigns:
+            if not row.raw_data:
+                continue
+ 
+            records = row.raw_data if isinstance(row.raw_data, list) else [row.raw_data]
+ 
+            for record in records:
+                if not isinstance(record, dict):
+                    continue
+ 
+                record_date = pd.to_datetime(record.get("date"), errors="coerce")
+
+                if pd.isna(record_date):
+                    continue
+
+                all_raw_data.append({**record, "campaign_id": row.campaign_id})
+ 
+        if not all_raw_data:
+            return {}
+        
+        currency = (
+            all_raw_data[0].get("currency")
+            if all_raw_data
+            and isinstance(all_raw_data[0], dict)
+            and all_raw_data[0].get("currency")
+            else "INR"
+        )
+        base_df = pd.DataFrame(all_raw_data)
+        base_df = base_df.drop_duplicates(subset=["campaign_id", "date"])
+        base_df["date"] = pd.to_datetime(base_df["date"], errors="coerce")
+        base_df = base_df.dropna(subset=["date"])
+
+        start = pd.Timestamp(start_date)
+        end   = pd.Timestamp(end_date)
+        previous_start = pd.Timestamp(previous_start_date)
+        previous_end   = pd.Timestamp(previous_end_date)
+
+        current_df  = self.get_current_data(base_df, start, end)
+        previous_df = self.get_previous_data(base_df, previous_start, previous_end)
+
+        current  = self._aggregate(current_df)
+        previous = self._aggregate(previous_df)
+
+        comparison_metrics = {
+            metric: {
+                "current":  current[metric],
+                "previous": previous[metric],
+                "change":   self._pct_change(current[metric], previous[metric]),
+            }
+            for metric in ("leads", "spend", "cpl", "ctr")
+        }
+ 
+        comparison_graphs = [
+            {
+                "graph_type":  "comparison",
+                "metric_name": key,
+                "graph_data":  value,
+            }
+            for key, value in comparison_metrics.items()
+        ]
+
+        return {
+            "client_id": client_id,
+            # "profile_id": campaigns[0].profile_id,
+            "currency": currency,
+            "source_type": source_type,
+            "filters": {
+                "start_date": start_date,
+                "end_date": end_date,
+                "previous_start_date": previous_start_date,
+                "previous_end_date": previous_end_date
+            },
             "comparison_metrics": comparison_metrics,
             "comparison_graphs": comparison_graphs,
         }
+
+    async def calculate_campaign_comparison_metrics(self, client_id: str, campaign_id: str, start_date: str, end_date: str, previous_start_date: str, previous_end_date: str):
+        stmt = (
+        select(CampaignAnalytics)
+            .where(
+                CampaignAnalytics.client_id == client_id,
+                CampaignAnalytics.campaign_id == campaign_id,
+                cast(CampaignAnalytics.filters["start_date"].astext, Date) >= start_date,
+                cast(CampaignAnalytics.filters["end_date"].astext, Date) <= end_date,
+            )
+        )
+
+        result = await self.session.execute(stmt)
+        campaigns = result.scalars().all()
+
+        if not campaigns:
+            return {
+            "client_id": client_id,
+            "campaign_id": campaign_id,
+            "message": "Campaign Not Found",
+            "filters": {
+                "start_date": start_date,
+                "end_date": end_date,
+                "previous_start_date": previous_start_date,
+                "previous_end_date": previous_end_date
+            }
+        }
+        
+        all_raw_data = []
+
+        for row in campaigns:
+            if row.raw_data:
+                if isinstance(row.raw_data, list):
+                    for record in row.raw_data:
+                        if isinstance(record, dict):
+                            record_copy = {**record, "campaign_id": row.campaign_id}
+                            all_raw_data.append(record_copy)
+                else:
+                    if isinstance(row.raw_data, dict):
+                        record_copy = {**row.raw_data, "campaign_id": row.campaign_id}
+                        all_raw_data.append(record_copy)
+
+        if not all_raw_data:
+            return {}
+        
+        currency = (
+            all_raw_data[0].get("currency")
+            if all_raw_data
+            and isinstance(all_raw_data[0], dict)
+            and all_raw_data[0].get("currency")
+            else "INR"
+        )
+
+        df = pd.DataFrame(all_raw_data)
+
+        #Comparision data
+        df["date"] = pd.to_datetime(df["date"], errors="coerce")
+        df = df.dropna(subset=["date"])
+        start = pd.to_datetime(start_date)
+        end = pd.to_datetime(end_date)
+
+        current_df = df[(df["date"] >= start) & (df["date"] <= end)]
+
+        previous_df = df[
+            (df["date"] >= previous_start_date) & (df["date"] <= previous_end_date)
+        ]
+
+        if previous_df.empty:
+            previous = {"leads": 0, "spend": 0, "ctr": 0, "cpl": 0}
+
+        def aggregate(df):
+            leads = df.get("conversions", pd.Series()).sum()
+            spend = df.get("cost", pd.Series()).sum()
+            clicks = df.get("clicks", pd.Series()).sum()
+            impressions = df.get("impressions", pd.Series()).sum()
+
+            ctr = (clicks / impressions) if impressions else 0
+            cpl = (spend / leads) if leads else 0
+
+            return {
+                "leads": leads,
+                "spend": spend,
+                "ctr": ctr,
+                "cpl": cpl,
+            }
+        
+        def pct_change(curr, prev):
+            if prev == 0:
+                return 0
+            return ((curr - prev) / prev) * 100
+        
+        current = aggregate(current_df)
+        previous = aggregate(previous_df)
+
+        comparison_metrics = {
+            "leads": {
+                "current": current["leads"],
+                "previous": previous["leads"],
+                "change": pct_change(current["leads"], previous["leads"]),
+            },
+            "spend": {
+                "current": current["spend"],
+                "previous": previous["spend"],
+                "change": pct_change(current["spend"], previous["spend"]),
+            },
+            "cpl": {
+                "current": current["cpl"],
+                "previous": previous["cpl"],
+                "change": pct_change(current["cpl"], previous["cpl"]),
+            },
+            "ctr": {
+                "current": current["ctr"],
+                "previous": previous["ctr"],
+                "change": pct_change(current["ctr"], previous["ctr"]),
+            },
+        }
+
+        comparison_graphs = [
+            {
+                "graph_type": "comparison",
+                "metric_name": key,
+                "graph_data": value
+            }
+            for key, value in comparison_metrics.items()
+        ]
+        return {
+            "client_id": client_id,
+            "campaign_id": campaign_id,
+            "profile_id": campaigns[0].profile_id,
+            "currency": currency,
+            "campaign_name": campaigns[0].campaign_name,
+            "source_type": campaigns[0].source_type,
+            "comparison_metrics": comparison_metrics,
+            "comparison_graphs": comparison_graphs,
+            "filters": {
+                "start_date": start_date,
+                "end_date": end_date,
+                "previous_start_date": previous_start_date,
+                "previous_end_date": previous_end_date
+            }
+        }
+

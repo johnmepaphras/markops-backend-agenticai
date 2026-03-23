@@ -102,6 +102,43 @@ async def get_dashboard_metrics_by_profile(
     analytics_cache[cache_key] = response
     return response
 
+@router.get("/dashboard-comparison", response_model=None)
+@limiter.limit("60/minute")
+async def calculate_dashboard_comparison_metrics(
+    request: Request,
+    client_id: CurrentClientId,
+    profile_id: str = Query(None),
+    source_type: Optional[str] = Query(None),
+    start_date: Optional[str] = Query(None),
+    end_date: Optional[str] = Query(None),
+    previous_start_date: Optional[str] = Query(None),
+    previous_end_date: Optional[str] = Query(None),
+    service: AnalyticsService = Depends(get_analytics_service),
+    _: dict = Depends(require_role("analyst", "clientadmin", "admin", "user", "viewer", "superadmin")),
+):
+    """
+    Get aggregated dashboard metrics for profile level.
+    
+    If dates are not provided, defaults to last 30 days.
+    """
+    cache_key = f"dashboard-comparison{client_id}:{profile_id}:{source_type}:{start_date}:{end_date}:{previous_start_date}:{previous_end_date}"
+
+    # Check cache
+    if cache_key in analytics_cache:
+        print('cached data')
+        return analytics_cache[cache_key]
+    response = await service.calculate_dashboard_comparison_metrics(
+        client_id=str(client_id),
+        profile_id=str(profile_id),
+        source_type=source_type,
+        start_date=start_date,
+        end_date=end_date,
+        previous_start_date=previous_start_date,
+        previous_end_date=previous_end_date,
+    )
+    analytics_cache[cache_key] = response
+    return response
+
 
 @router.get("/trend", response_model=TrendData)
 async def get_trend_data(
@@ -134,6 +171,7 @@ async def get_campaign_performance(
     # campaign_ids: list[str] | None = Query(None, description="Filter by campaign IDs"),
     # sources: list[str] | None = Query(None, description="Filter by sources"),
     client_id: CurrentClientId,
+    profile_id: str = Query(None),
     source_type: Optional[str] = Query(None),
     service: AnalyticsService = Depends(get_analytics_service),
     _: dict = Depends(require_role("analyst", "clientadmin", "admin", "user", "viewer", "superadmin")),
@@ -148,7 +186,7 @@ async def get_campaign_performance(
     # if not start_date:
     #     start_date = end_date - timedelta(days=30)
         
-    return await service.get_campaign_list(str(client_id), source_type)
+    return await service.get_campaign_list(str(client_id), profile_id, source_type)
 
 @router.get("/filters", response_model=None)
 async def get_filters(
@@ -192,6 +230,34 @@ async def get_campaign(
         response = await service.calculate_data_more_than_one_day(str(client_id), campaign_id, start_dt, end_dt)
         analytics_cache[cache_key] = response
         return response
+
+@router.get("/campaign-comparison/{campaign_id}/{start_date}/{end_date}/{previous_start_date}/{previous_end_date}", response_model=None)
+@limiter.limit("10/minute")
+async def get_campaign(
+    request: Request,
+    client_id: CurrentClientId,
+    campaign_id: str,
+    start_date: str,
+    end_date: str,
+    previous_start_date: str,
+    previous_end_date: str,
+    service: AnalyticsService = Depends(get_analytics_service),
+    _: dict = Depends(require_role("analyst", "clientadmin", "admin", "user", "viewer", "superadmin")),
+):
+    """
+    Return Campaign Based On ID
+    """
+    cache_key = f"{client_id}:{campaign_id}:{start_date}:{end_date}:{previous_start_date}:{previous_end_date}"
+    start_dt = datetime.strptime(start_date, "%Y-%m-%d").date()
+    end_dt = datetime.strptime(end_date, "%Y-%m-%d").date()
+
+    # Check cache
+    if cache_key in analytics_cache:
+        print('cached data')
+        return analytics_cache[cache_key]
+    response = await service.calculate_campaign_comparison_metrics(str(client_id), campaign_id, start_dt, end_dt, previous_start_date, previous_end_date)
+    analytics_cache[cache_key] = response
+    return response
 
 @router.get("/platforms", response_model=list[PlatformPerformance])
 async def get_platform_performance(
