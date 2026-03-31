@@ -37,6 +37,12 @@ def get_yesterday_dates():
 
     return yesterday.isoformat(), yesterday.isoformat()
 
+def get_today_dates():
+    now = datetime.now(IST)
+    today = now.date()
+
+    return today.isoformat(), today.isoformat()
+
 def generate_calendar_month_ranges(start_date, end_date):
     ranges = []
     current = start_date.replace(day=1)
@@ -471,3 +477,65 @@ async def save_df_to_excel_async(df: pd.DataFrame, source_type: str) -> str:
     await asyncio.to_thread(df.to_excel, path, index=False)
 
     return path
+
+async def fetch_live_google_data(client_id: str):
+    try:
+        logger.info("Running GA live data")
+        start_date, end_date = get_today_dates()
+        async with AsyncSessionLocal() as session:
+            result = await session.execute(
+                select(Client)
+                .where(Client.id == client_id)
+                .options(selectinload(Client.profiles))
+            )
+
+            client = result.scalars().first()
+            if not client:
+                logger.warning(f"No client found for id={client_id}")
+                return
+
+            for profile in client.profiles:
+                if not profile.is_active:
+                    logger.info(f"Skipping inactive profile {profile.id}")
+                    continue
+
+                if not profile.credentials:
+                    logger.info(f"Skipping profile {profile.id} (no credentials)")
+                    continue
+
+                is_google_verified = profile.credentials.get("is_google_verified")
+
+                if not is_google_verified:
+                    logger.info(f"Skipping profile {profile.id} (not verified)")
+                    continue
+
+                account_id = client.id
+
+                if not account_id:
+                    continue
+
+                payload = AnalyticsComputeRequest(
+                    source_type="google_analytics",
+                    metrics=['ctr', 'conversion_rate', 'cpc', 'cpm'],
+                    account_id=str(account_id),
+                    credentials=profile.credentials,
+                    profile_id=str(profile.id),
+                    filters={
+                        "start_date": start_date,
+                        "end_date": end_date,
+                    }
+                )
+
+                await run_analytics(payload)
+                return {
+                    "client_id": client_id,
+                    "message": "live data fetched successfully"
+                }
+
+                logger.info(
+                    f"GA fetched for client={client.name}, profile={profile.name}"
+                )
+        logger.info("Google Analytics live data fetched successfully")
+
+    except Exception as e:
+        logger.error(f"Error in GA cron job: {str(e)}")

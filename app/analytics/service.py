@@ -1024,23 +1024,43 @@ class AnalyticsService:
                 raw_data = await asyncio.to_thread(df_for_json.to_dicts)
             else:
                 raw_data = []
-           
-            campaign_record = CampaignAnalytics(
-                id=uuid.uuid4(),
-                analytics_request_id=request.id,
-                profile_id = request.profile_id,
-                client_id = request.account_id,
-                campaign_id=str(campaign_id),
-                campaign_name=campaign_name,
-                source_type=request.source_type,
-                metrics=combined_metrics,
-                graphs=graphs,
-                filters=request.filters or {},
-                file_info=file_info,
-                raw_data=raw_data,
-            )
 
-            self.session.add(campaign_record)
+            filters = request.filters or {}
+
+            existing_stmt = select(CampaignAnalytics).where(
+                CampaignAnalytics.client_id == request.account_id,
+                CampaignAnalytics.profile_id == request.profile_id,
+                CampaignAnalytics.source_type == request.source_type,
+                CampaignAnalytics.filters["start_date"].astext == filters.get("start_date"),
+                CampaignAnalytics.filters["end_date"].astext == filters.get("end_date"),
+            )
+            result = await self.session.execute(existing_stmt)
+            matched_record = result.scalars().first()
+
+            if matched_record:
+                print("here in update")
+                matched_record.metrics = combined_metrics
+                matched_record.graphs = graphs
+                matched_record.file_info = file_info
+                matched_record.raw_data = raw_data
+                matched_record.campaign_name = campaign_name
+            else:
+                print("here in create")
+                campaign_record = CampaignAnalytics(
+                    id=uuid.uuid4(),
+                    analytics_request_id=request.id,
+                    profile_id = request.profile_id,
+                    client_id = request.account_id,
+                    campaign_id=str(campaign_id),
+                    campaign_name=campaign_name,
+                    source_type=request.source_type,
+                    metrics=combined_metrics,
+                    graphs=graphs,
+                    filters=request.filters or {},
+                    file_info=file_info,
+                    raw_data=raw_data,
+                )
+                self.session.add(campaign_record)
 
         await self.session.commit()
 

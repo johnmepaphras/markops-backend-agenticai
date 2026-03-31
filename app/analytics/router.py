@@ -8,6 +8,7 @@ from uuid import UUID
 from fastapi import APIRouter, Depends, File, HTTPException, Query, UploadFile, Request
 import pandas as pd
 from sqlalchemy.ext.asyncio import AsyncSession
+from app.analytics.cron_service import fetch_live_google_data
 from app.limiter import limiter
 
 from app.analytics.models import ReportUpload
@@ -358,4 +359,12 @@ async def get_analytics(
     _: dict = Depends(require_role("analyst", "clientadmin", "admin", "user", "viewer", "superadmin")),
 ):
     return await service.get_analytics_result(request_id)
+
+@router.get("/request-live-google-data")
+async def get_analytics(
+    client_id: CurrentClientId,
+    service: AnalyticsService = Depends(get_analytics_service),
+    _: dict = Depends(require_role("analyst", "clientadmin", "admin", "user", "viewer", "superadmin")),
+):
+    return await fetch_live_google_data(client_id)
 
